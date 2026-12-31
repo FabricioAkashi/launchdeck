@@ -50,9 +50,8 @@ describe('antigravityDiscovery', () => {
     fs.mkdirSync(storageDir, { recursive: true });
     fs.mkdirSync(wsDir, { recursive: true });
 
-    // Create a real project folder OUTSIDE os.tmpdir()? Use a dedicated sibling under C:\dev\launchdeck\out-test-fixture or mock-free subdir?
-    // Since temp filter skips os.tmpdir(), we test decode + non-temp real dir (C:\dev\launchdeck itself!)
-    const realProjectDir = path.resolve('C:\\dev\\launchdeck');
+    // Use current repo root (exists outside os.tmpdir() on both local machines and CI runners)
+    const realProjectDir = path.resolve(process.cwd());
     const realUri = pathToFileURL(realProjectDir).toString().replace(/^file:\/\/\/([A-Za-z]):/, (_, d: string) => `file:///${d.toLowerCase()}%3A`);
     const missingUri = 'file:///c%3A/this-folder-definitely-does-not-exist-987654';
 
