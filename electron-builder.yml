@@ -7,7 +7,7 @@ publish:
   - provider: github
     owner: FabricioAkashi
     repo: launchdeck
-    releaseType: release
+    releaseType: draft
 files:
   - out/**/*
   - resources/**/*

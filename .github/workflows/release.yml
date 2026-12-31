@@ -31,9 +31,21 @@ jobs:
           pnpm run typecheck
           pnpm test
 
-      - name: Build & Publish Windows Release
+      - name: Pre-create Draft Release (prevents electron-builder duplicate release race)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" --draft --title "${{ github.ref_name }}" --generate-notes
+
+      - name: Build & Upload Windows Release Assets
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           pnpm run build
           pnpm exec electron-builder --win --publish always --config electron-builder.yml
+
+      - name: Publish Release Atomically
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release edit "${{ github.ref_name }}" --draft=false --latest
