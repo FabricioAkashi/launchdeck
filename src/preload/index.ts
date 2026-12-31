@@ -1,0 +1,116 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { LaunchdeckAPI } from '../shared/ipc';
+import type { ProcessLogEntry, RunningProjectState, UpdateStatus } from '../shared/types';
+
+const api: LaunchdeckAPI = {
+  // Projects
+  listProjects: (includeHidden) => ipcRenderer.invoke('projects:list', includeHidden),
+  createProject: (input) => ipcRenderer.invoke('projects:create', input),
+  updateProject: (id, input) => ipcRenderer.invoke('projects:update', id, input),
+  deleteProject: (id) => ipcRenderer.invoke('projects:delete', id),
+  detectFolder: (folderPath) => ipcRenderer.invoke('projects:detectFolder', folderPath),
+  fetchUrlMetadata: (url) => ipcRenderer.invoke('projects:fetchUrlMetadata', url),
+
+  // Prompts
+  listPrompts: (projectId) => ipcRenderer.invoke('prompts:list', projectId),
+  createPrompt: (input) => ipcRenderer.invoke('prompts:create', input),
+  updatePrompt: (id, input) => ipcRenderer.invoke('prompts:update', id, input),
+  deletePrompt: (id) => ipcRenderer.invoke('prompts:delete', id),
+
+  // Collections
+  listCollections: () => ipcRenderer.invoke('collections:list'),
+  createCollection: (name, color) => ipcRenderer.invoke('collections:create', name, color),
+  deleteCollection: (id) => ipcRenderer.invoke('collections:delete', id),
+  setProjectCollections: (projectId, collectionIds) =>
+    ipcRenderer.invoke('collections:setForProject', projectId, collectionIds),
+
+  // Watched Folders
+  listWatchedFolders: () => ipcRenderer.invoke('watched:list'),
+  addWatchedFolder: (folderPath) => ipcRenderer.invoke('watched:add', folderPath),
+  removeWatchedFolder: (id) => ipcRenderer.invoke('watched:remove', id),
+  rescanWatchedFolders: () => ipcRenderer.invoke('watched:rescan'),
+
+  // Processes
+  launchProject: (projectId) => ipcRenderer.invoke('process:launch', projectId),
+  stopProject: (projectId) => ipcRenderer.invoke('process:stop', projectId),
+  restartProject: (projectId) => ipcRenderer.invoke('process:restart', projectId),
+  runSecondaryAction: (projectId, action) => ipcRenderer.invoke('process:runSecondary', projectId, action),
+  getRunningStates: () => ipcRenderer.invoke('process:getStates'),
+  getProjectLogs: (projectId) => ipcRenderer.invoke('process:getLogs', projectId),
+  clearProjectLogs: (projectId) => ipcRenderer.invoke('process:clearLogs', projectId),
+  killPortProcess: (port) => ipcRenderer.invoke('process:killPort', port),
+
+  // Git
+  getGitStatus: (projectId) => ipcRenderer.invoke('git:status', projectId),
+
+  // Images & Screenshots
+  pickAndSaveImage: (projectId, slot) => ipcRenderer.invoke('images:pickAndSave', projectId, slot),
+  saveImageDataUrl: (projectId, slot, dataUrl) =>
+    ipcRenderer.invoke('images:saveDataUrl', projectId, slot, dataUrl),
+  saveImageFromUrl: (projectId, slot, imageUrl) =>
+    ipcRenderer.invoke('images:saveFromUrl', projectId, slot, imageUrl),
+  clearProjectImage: (projectId, slot) => ipcRenderer.invoke('images:clear', projectId, slot),
+  captureLiveScreenshot: (projectId, targetUrl) =>
+    ipcRenderer.invoke('images:captureScreenshot', projectId, targetUrl),
+
+  // External tools & dialogs
+  listExternalTools: () => ipcRenderer.invoke('tools:list'),
+  openInTool: (toolId, targetPath) => ipcRenderer.invoke('tools:openIn', toolId, targetPath),
+  openFolder: (targetPath) => ipcRenderer.invoke('tools:openFolder', targetPath),
+  openUrl: (url) => ipcRenderer.invoke('tools:openUrl', url),
+  pickFolder: () => ipcRenderer.invoke('dialog:pickFolder'),
+  pickExecutable: () => ipcRenderer.invoke('dialog:pickExecutable'),
+
+  // Settings & backup
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  updateSettings: (settings) => ipcRenderer.invoke('settings:update', settings),
+  exportBackup: () => ipcRenderer.invoke('backup:export'),
+  importBackup: () => ipcRenderer.invoke('backup:import'),
+  getBackupJson: () => ipcRenderer.invoke('backup:getJson'),
+
+  // Agent integration, field locks & local MCP
+  discoverAntigravityWorkspaces: () => ipcRenderer.invoke('agent:discoverWorkspaces'),
+  dispatchPrompt: (projectId, promptId, mode, targetAgent) =>
+    ipcRenderer.invoke('agent:dispatchPrompt', projectId, promptId, mode, targetAgent),
+  toggleProjectFieldLock: (projectId, field, locked) =>
+    ipcRenderer.invoke('project:toggleFieldLock', projectId, field, locked),
+  getMcpStatus: () => ipcRenderer.invoke('mcp:getStatus'),
+  updateMcpConfig: (partial, regenerateToken) =>
+    ipcRenderer.invoke('mcp:updateConfig', partial, regenerateToken),
+  getMcpClientSnippet: () => ipcRenderer.invoke('mcp:getClientSnippet'),
+
+  // Auto-Updater
+  getAppVersion: () => ipcRenderer.invoke('updater:getVersion'),
+  checkForUpdates: () => ipcRenderer.invoke('updater:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updater:download'),
+  installUpdate: () => ipcRenderer.invoke('updater:install'),
+
+  // Subscriptions
+  onProcessStateChange: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, states: RunningProjectState[]) => cb(states);
+    ipcRenderer.on('process:state', handler);
+    return () => ipcRenderer.removeListener('process:state', handler);
+  },
+  onProcessLogs: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, entries: ProcessLogEntry[]) => cb(entries);
+    ipcRenderer.on('process:logs', handler);
+    return () => ipcRenderer.removeListener('process:logs', handler);
+  },
+  onProjectsChanged: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('projects:changed', handler);
+    return () => ipcRenderer.removeListener('projects:changed', handler);
+  },
+  onTrayNavigate: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, projectId: string | null) => cb(projectId);
+    ipcRenderer.on('tray:navigate', handler);
+    return () => ipcRenderer.removeListener('tray:navigate', handler);
+  },
+  onUpdateStatus: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, status: UpdateStatus) => cb(status);
+    ipcRenderer.on('updater:status', handler);
+    return () => ipcRenderer.removeListener('updater:status', handler);
+  }
+};
+
+contextBridge.exposeInMainWorld('launchdeck', api);

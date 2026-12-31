@@ -1,0 +1,118 @@
+import type {
+  AgentDispatchMode,
+  AppSettings,
+  BackupPayload,
+  Collection,
+  CreateProjectInput,
+  CreatePromptInput,
+  DetectedProjectConfig,
+  DispatchPromptResult,
+  ExternalToolConfig,
+  GitStatusInfo,
+  LockableProjectField,
+  McpServerConfig,
+  McpServerStatus,
+  ProcessLogEntry,
+  Project,
+  PromptEntry,
+  RunningProjectState,
+  SecondaryAction,
+  UpdateProjectInput,
+  UpdatePromptInput,
+  UpdateStatus,
+  UrlMetadataResult,
+  WatchedFolder
+} from './types';
+
+export interface LaunchdeckAPI {
+  // Projects
+  listProjects: (includeHidden?: boolean) => Promise<Project[]>;
+  createProject: (input: CreateProjectInput) => Promise<Project>;
+  updateProject: (id: string, input: UpdateProjectInput) => Promise<Project>;
+  deleteProject: (id: string) => Promise<void>;
+  detectFolder: (folderPath: string) => Promise<DetectedProjectConfig>;
+  fetchUrlMetadata: (url: string) => Promise<UrlMetadataResult>;
+
+  // Prompts & Notes Vault
+  listPrompts: (projectId: string) => Promise<PromptEntry[]>;
+  createPrompt: (input: CreatePromptInput) => Promise<PromptEntry>;
+  updatePrompt: (id: string, input: UpdatePromptInput) => Promise<PromptEntry>;
+  deletePrompt: (id: string) => Promise<void>;
+
+  // Collections
+  listCollections: () => Promise<Collection[]>;
+  createCollection: (name: string, color: string) => Promise<Collection>;
+  deleteCollection: (id: string) => Promise<void>;
+  setProjectCollections: (projectId: string, collectionIds: string[]) => Promise<Collection[]>;
+
+  // Watched Folders & Scanning
+  listWatchedFolders: () => Promise<WatchedFolder[]>;
+  addWatchedFolder: (folderPath: string) => Promise<{ folder: WatchedFolder; addedCount: number }>;
+  removeWatchedFolder: (id: string) => Promise<void>;
+  rescanWatchedFolders: () => Promise<{ addedCount: number }>;
+
+  // Process Launching & Runtime
+  launchProject: (projectId: string) => Promise<RunningProjectState | null>;
+  stopProject: (projectId: string) => Promise<void>;
+  restartProject: (projectId: string) => Promise<RunningProjectState | null>;
+  runSecondaryAction: (projectId: string, action: SecondaryAction) => Promise<void>;
+  getRunningStates: () => Promise<RunningProjectState[]>;
+  getProjectLogs: (projectId: string) => Promise<ProcessLogEntry[]>;
+  clearProjectLogs: (projectId: string) => Promise<void>;
+  killPortProcess: (port: number) => Promise<{ killed: boolean; message: string }>;
+
+  // Git
+  getGitStatus: (projectId: string) => Promise<GitStatusInfo>;
+
+  // Cover Art & Screenshots
+  pickAndSaveImage: (projectId: string, slot: 'cover' | 'hero') => Promise<Project | null>;
+  saveImageDataUrl: (projectId: string, slot: 'cover' | 'hero', dataUrl: string) => Promise<Project>;
+  saveImageFromUrl: (projectId: string, slot: 'cover' | 'hero', imageUrl: string) => Promise<Project>;
+  clearProjectImage: (projectId: string, slot: 'cover' | 'hero') => Promise<Project>;
+  captureLiveScreenshot: (projectId: string, targetUrl?: string) => Promise<Project>;
+
+  // External Tools & Dialogs
+  listExternalTools: () => Promise<ExternalToolConfig[]>;
+  openInTool: (toolId: string, targetPath: string) => Promise<void>;
+  openFolder: (targetPath: string) => Promise<void>;
+  openUrl: (url: string) => Promise<void>;
+  pickFolder: () => Promise<string | null>;
+  pickExecutable: () => Promise<string | null>;
+
+  // Settings & Backup
+  getSettings: () => Promise<AppSettings>;
+  updateSettings: (settings: Partial<AppSettings>) => Promise<AppSettings>;
+  exportBackup: () => Promise<{ savedPath: string | null }>;
+  importBackup: () => Promise<{ imported: boolean; summary?: { projects: number; prompts: number; collections: number } }>;
+  getBackupJson: () => Promise<BackupPayload>;
+
+  // Agent Integration, Locks & Local MCP
+  discoverAntigravityWorkspaces: () => Promise<{ discoveredCount: number; paths: string[] }>;
+  dispatchPrompt: (
+    projectId: string,
+    promptId: string,
+    mode: AgentDispatchMode,
+    targetAgent?: string
+  ) => Promise<DispatchPromptResult>;
+  toggleProjectFieldLock: (
+    projectId: string,
+    field: LockableProjectField,
+    locked: boolean
+  ) => Promise<Project>;
+  getMcpStatus: () => Promise<McpServerStatus>;
+  updateMcpConfig: (partial: Partial<McpServerConfig>, regenerateToken?: boolean) => Promise<McpServerStatus>;
+  getMcpClientSnippet: () => Promise<{ mcpConfigJson: string; agentRulesMarkdown: string }>;
+
+  // Auto-Updater
+  getAppVersion: () => Promise<string>;
+  checkForUpdates: () => Promise<UpdateStatus>;
+  downloadUpdate: () => Promise<void>;
+  installUpdate: () => Promise<void>;
+
+  // Subscriptions
+  onProcessStateChange: (cb: (states: RunningProjectState[]) => void) => () => void;
+  onProcessLogs: (cb: (entries: ProcessLogEntry[]) => void) => () => void;
+  onProjectsChanged: (cb: () => void) => () => void;
+  onTrayNavigate: (cb: (projectId: string | null) => void) => () => void;
+  onUpdateStatus: (cb: (status: UpdateStatus) => void) => () => void;
+}
