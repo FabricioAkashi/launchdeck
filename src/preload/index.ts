@@ -81,6 +81,7 @@ const api: LaunchdeckAPI = {
 
   // Auto-Updater
   getAppVersion: () => ipcRenderer.invoke('updater:getVersion'),
+  getUpdateStatus: () => ipcRenderer.invoke('updater:getStatus'),
   checkForUpdates: () => ipcRenderer.invoke('updater:check'),
   downloadUpdate: () => ipcRenderer.invoke('updater:download'),
   installUpdate: () => ipcRenderer.invoke('updater:install'),

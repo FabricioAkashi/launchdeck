@@ -7,7 +7,10 @@ export interface UpdaterDeps {
   updaterInstance?: AppUpdater;
   isPackaged?: () => boolean;
   getVersion?: () => string;
+  pollIntervalMs?: number;
 }
+
+const DEFAULT_POLL_INTERVAL_MS = 15 * 60 * 1000; // Check every 15 minutes in background
 
 function normalizeReleaseNotes(notes: UpdateInfo['releaseNotes']): string | undefined {
   if (!notes) return undefined;
@@ -27,6 +30,7 @@ export class UpdaterService {
   private status: UpdateStatus = { state: 'idle' };
   private onStatusChange: ((status: UpdateStatus) => void) | null = null;
   private startupTimer: NodeJS.Timeout | null = null;
+  private pollTimer: NodeJS.Timeout | null = null;
   private initialized = false;
 
   constructor(deps: UpdaterDeps) {
@@ -56,7 +60,8 @@ export class UpdaterService {
     if (this.initialized) return;
     this.initialized = true;
 
-    this.updater.autoDownload = false;
+    // Automatically download updates in the background and install silently on restart/quit
+    this.updater.autoDownload = true;
     this.updater.autoInstallOnAppQuit = true;
 
     if (!this.checkIsPackaged()) {
@@ -104,16 +109,35 @@ export class UpdaterService {
       });
     });
 
-    // Quiet background check 5 seconds after launch
+    // Quiet initial check 5 seconds after launch
     this.startupTimer = setTimeout(() => {
       this.startupTimer = null;
       void this.checkForUpdates();
     }, 5000);
+
+    // Periodic background listener so running/tray instances automatically detect new releases
+    const interval = this.deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
+    if (interval > 0) {
+      this.pollTimer = setInterval(() => {
+        if (
+          this.status.state === 'checking' ||
+          this.status.state === 'downloading' ||
+          this.status.state === 'downloaded'
+        ) {
+          return;
+        }
+        void this.checkForUpdates();
+      }, interval);
+    }
   }
 
   async checkForUpdates(): Promise<UpdateStatus> {
     if (!this.checkIsPackaged()) {
       this.setStatus({ state: 'dev-mode' });
+      return this.status;
+    }
+
+    if (this.status.state === 'downloading' || this.status.state === 'downloaded') {
       return this.status;
     }
 
@@ -134,6 +158,7 @@ export class UpdaterService {
       this.setStatus({ state: 'dev-mode' });
       return;
     }
+    if (this.status.state === 'downloaded') return;
     this.setStatus({ state: 'downloading', percent: 0 });
     try {
       await this.updater.downloadUpdate();
@@ -151,14 +176,20 @@ export class UpdaterService {
       this.setStatus({ state: 'dev-mode' });
       return;
     }
+    this.dispose();
     await this.deps.prepareForInstall();
-    this.updater.quitAndInstall();
+    // isSilent=true (no installer wizard), isForceRunAfter=true (relaunch automatically)
+    this.updater.quitAndInstall(true, true);
   }
 
   dispose(): void {
     if (this.startupTimer) {
       clearTimeout(this.startupTimer);
       this.startupTimer = null;
+    }
+    if (this.pollTimer) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
     }
   }
 }

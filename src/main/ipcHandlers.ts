@@ -348,6 +348,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   // ---- Auto-Updater ----
   ipcMain.handle('updater:getVersion', () => updater.getVersion());
+  ipcMain.handle('updater:getStatus', () => updater.getStatus());
   ipcMain.handle('updater:check', () => updater.checkForUpdates());
   ipcMain.handle('updater:download', () => updater.downloadUpdate());
   ipcMain.handle('updater:install', () => updater.quitAndInstall());

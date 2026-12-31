@@ -147,7 +147,8 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         settings,
         states,
         mcpStatus,
-        appVersion
+        appVersion,
+        updateStatus
       ] = await Promise.all([
         window.launchdeck.listProjects(false),
         window.launchdeck.listCollections(),
@@ -156,7 +157,8 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         window.launchdeck.getSettings(),
         window.launchdeck.getRunningStates(),
         window.launchdeck.getMcpStatus(),
-        window.launchdeck.getAppVersion()
+        window.launchdeck.getAppVersion(),
+        window.launchdeck.getUpdateStatus()
       ]);
 
       const stateMap: Record<string, RunningProjectState> = {};
@@ -170,6 +172,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         settings,
         mcpStatus,
         appVersion,
+        updateStatus,
         runningStates: stateMap,
         initialized: true,
         loading: false

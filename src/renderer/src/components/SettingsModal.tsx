@@ -656,7 +656,7 @@ export const SettingsModal: React.FC = () => {
               <div>
                 <h3 className="text-sm font-semibold text-slate-100">About & Updates</h3>
                 <p className="text-xs text-slate-500">
-                  Launchdeck <span className="font-mono text-slate-300">v{appVersion}</span> · In-place updates require the Windows NSIS installer.
+                  Launchdeck <span className="font-mono text-slate-300">v{appVersion}</span> · Automatically listens for new releases every 15 min, downloads in the background, and updates silently on restart.
                 </p>
               </div>
               <button
@@ -693,7 +693,7 @@ export const SettingsModal: React.FC = () => {
               {updateStatus.state === 'available' && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-emerald-300 font-medium">
-                    Update v{updateStatus.version} is available.
+                    Update v{updateStatus.version} found — downloading automatically...
                   </span>
                   <button
                     type="button"
@@ -701,7 +701,7 @@ export const SettingsModal: React.FC = () => {
                     className="h-8 px-3 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-semibold text-xs flex items-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                    Download Update
+                    Download Now
                   </button>
                 </div>
               )}

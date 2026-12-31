@@ -105,6 +105,7 @@ export interface LaunchdeckAPI {
 
   // Auto-Updater
   getAppVersion: () => Promise<string>;
+  getUpdateStatus: () => Promise<UpdateStatus>;
   checkForUpdates: () => Promise<UpdateStatus>;
   downloadUpdate: () => Promise<void>;
   installUpdate: () => Promise<void>;

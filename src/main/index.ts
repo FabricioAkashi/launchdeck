@@ -171,6 +171,7 @@ app.whenReady().then(async () => {
     onOpenUrl: (url) => void shell.openExternal(url),
     onStopProject: (projectId) => void processManager?.stopProject(projectId),
     onStopAll: () => void processManager?.stopAll(),
+    onInstallUpdate: () => void updaterService?.quitAndInstall(),
     onQuit: () => {
       isQuitting = true;
       app.quit();
@@ -208,6 +209,9 @@ app.whenReady().then(async () => {
 
   updaterService.init((status) => {
     sendToRenderer('updater:status', status);
+    if (status.state === 'downloaded') {
+      trayManager?.setReadyUpdateVersion(status.version);
+    }
   });
 
   // Start watching and run an initial lightweight scan in background

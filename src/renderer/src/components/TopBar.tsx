@@ -1,5 +1,5 @@
 import React from 'react';
-import { Home, PanelLeft, Plus, RefreshCw, Search, Settings } from 'lucide-react';
+import { ArrowUpCircle, Home, PanelLeft, Plus, RefreshCw, Search, Settings } from 'lucide-react';
 import { useLauncherStore } from '../store/useLauncherStore';
 
 export const TopBar: React.FC = () => {
@@ -13,7 +13,8 @@ export const TopBar: React.FC = () => {
     setCommandPaletteOpen,
     rescanFolders,
     rescanning,
-    runningStates
+    runningStates,
+    updateStatus
   } = useLauncherStore();
 
   const runningCount = Object.keys(runningStates).length;
@@ -74,6 +75,27 @@ export const TopBar: React.FC = () => {
 
       {/* Right Action Buttons */}
       <div className="flex items-center gap-1.5 app-no-drag">
+        {updateStatus.state === 'downloading' && (
+          <span
+            title="Downloading Launchdeck update in background"
+            className="h-7 px-2 rounded-md bg-[#161C26] border border-[#242E3F] text-[11px] font-mono text-sky-300 flex items-center gap-1.5"
+          >
+            Updating {updateStatus.percent}%
+          </span>
+        )}
+
+        {updateStatus.state === 'downloaded' && (
+          <button
+            type="button"
+            onClick={() => void window.launchdeck.installUpdate()}
+            title={`Restart Launchdeck to silently apply v${updateStatus.version}`}
+            className="h-7 px-2.5 rounded-md bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/60 text-emerald-300 font-semibold text-xs flex items-center gap-1.5 transition-colors"
+          >
+            <ArrowUpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Restart to Update</span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => void rescanFolders()}

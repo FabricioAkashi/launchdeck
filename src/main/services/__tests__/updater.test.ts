@@ -38,7 +38,7 @@ describe('UpdaterService', () => {
     });
 
     svc.init((s) => statuses.push(s));
-    expect(fake.autoDownload).toBe(false);
+    expect(fake.autoDownload).toBe(true);
     expect(fake.autoInstallOnAppQuit).toBe(true);
     expect(svc.getStatus()).toEqual({ state: 'dev-mode' });
 
@@ -84,7 +84,7 @@ describe('UpdaterService', () => {
 
     await svc.quitAndInstall();
     expect(prepareForInstall).toHaveBeenCalledTimes(1);
-    expect(fake.quitAndInstall).toHaveBeenCalledTimes(1);
+    expect(fake.quitAndInstall).toHaveBeenCalledWith(true, true);
     svc.dispose();
   });
 });
