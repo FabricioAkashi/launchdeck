@@ -72,5 +72,10 @@ describe('LaunchdeckDatabase', () => {
     expect(freshDb.getProject(project.id)?.totalPlaySeconds).toBe(125);
     expect(freshDb.listWatchedFolders()).toHaveLength(1);
     freshDb.close();
+
+    // Closing twice and querying after close must never throw sql.js OOM errors
+    expect(() => freshDb.close()).not.toThrow();
+    expect(() => freshDb.getSettings()).not.toThrow();
+    expect(freshDb.listProjects()).toEqual([]);
   });
 });

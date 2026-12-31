@@ -83,8 +83,9 @@ function createWindow(): void {
   });
 
   mainWindow.on('close', (event) => {
+    if (isQuitting) return;
     const minimizeToTray = db?.getSettings().minimizeToTray ?? true;
-    if (!isQuitting && minimizeToTray) {
+    if (minimizeToTray) {
       event.preventDefault();
       mainWindow?.hide();
     }
@@ -247,6 +248,7 @@ app.on('before-quit', async (event) => {
 });
 
 app.on('window-all-closed', () => {
+  if (isQuitting) return;
   const minimizeToTray = db?.getSettings().minimizeToTray ?? true;
   if (!minimizeToTray && process.platform !== 'darwin') {
     app.quit();

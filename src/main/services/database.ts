@@ -118,6 +118,8 @@ export class LaunchdeckDatabase {
   private dirty = false;
   private saveTimer: NodeJS.Timeout | null = null;
   private writing = false;
+  private closed = false;
+  private cachedSettings: AppSettings | null = null;
 
   private constructor(db: Database, dbPath: string) {
     this.db = db;
@@ -315,6 +317,7 @@ export class LaunchdeckDatabase {
    * Ensures concurrent stops or rapid updates never race on launchdeck.db.tmp.
    */
   private scheduleSave(): void {
+    if (this.closed) return;
     this.dirty = true;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
@@ -326,10 +329,10 @@ export class LaunchdeckDatabase {
   }
 
   private async drainWriteQueue(): Promise<void> {
-    if (this.writing || !this.dirty) return;
+    if (this.writing || !this.dirty || this.closed) return;
     this.writing = true;
     try {
-      while (this.dirty) {
+      while (this.dirty && !this.closed) {
         this.dirty = false;
         const data = Buffer.from(this.db.export());
         const tmpPath = `${this.dbPath}.tmp`;
@@ -343,6 +346,7 @@ export class LaunchdeckDatabase {
   }
 
   public flushSync(): void {
+    if (this.closed) return;
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
@@ -356,11 +360,18 @@ export class LaunchdeckDatabase {
   }
 
   public close(): void {
+    if (this.closed) return;
     this.flushSync();
+    this.closed = true;
     this.db.close();
   }
 
+  public isClosed(): boolean {
+    return this.closed;
+  }
+
   private queryAll<T extends Record<string, unknown>>(sql: string, params: unknown[] = []): T[] {
+    if (this.closed) return [];
     const stmt = this.db.prepare(sql);
     try {
       stmt.bind(params as (string | number | null | Uint8Array)[]);
@@ -844,13 +855,24 @@ export class LaunchdeckDatabase {
   // ---- Settings ----
 
   getSettings(): AppSettings {
+    if (this.closed) {
+      return this.cachedSettings ?? createDefaultSettings();
+    }
     const row = this.queryOne('SELECT value FROM app_settings WHERE key = ?', ['settings']);
-    if (!row || typeof row.value !== 'string') return createDefaultSettings();
+    if (!row || typeof row.value !== 'string') {
+      const defaults = createDefaultSettings();
+      this.cachedSettings = defaults;
+      return defaults;
+    }
     try {
       const parsed = JSON.parse(row.value) as Partial<AppSettings>;
-      return this.mergeSettingsWithDefaults(parsed);
+      const merged = this.mergeSettingsWithDefaults(parsed);
+      this.cachedSettings = merged;
+      return merged;
     } catch {
-      return createDefaultSettings();
+      const defaults = createDefaultSettings();
+      this.cachedSettings = defaults;
+      return defaults;
     }
   }
 
@@ -865,11 +887,14 @@ export class LaunchdeckDatabase {
       toolOverrides: partial.toolOverrides ?? current.toolOverrides,
       customTools: partial.customTools ?? current.customTools
     };
-    this.db.run(
-      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
-      ['settings', JSON.stringify(next)]
-    );
-    this.scheduleSave();
+    this.cachedSettings = next;
+    if (!this.closed) {
+      this.db.run(
+        'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+        ['settings', JSON.stringify(next)]
+      );
+      this.scheduleSave();
+    }
     return next;
   }
 
