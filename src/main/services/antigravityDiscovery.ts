@@ -199,6 +199,15 @@ export class AntigravityDiscoveryService {
         });
       }
 
+      this.db.recordAgentSyncEvent({
+        projectId: created.id,
+        projectName: created.name,
+        source: 'antigravity_discovery',
+        action: 'workspace_discovered',
+        changedFields: ['*'],
+        skippedLockedFields: []
+      });
+
       importedPaths.push(dirPath);
     }
 

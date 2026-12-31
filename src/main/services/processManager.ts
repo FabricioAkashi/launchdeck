@@ -33,6 +33,34 @@ export function stripAnsi(input: string): string {
   return input.replace(ANSI_REGEX, '');
 }
 
+export function formatErrorTailMarkdown(params: {
+  projectName: string;
+  command: string;
+  exitCode: number | null;
+  logs: ProcessLogEntry[];
+  maxLines?: number;
+}): string {
+  const limit = Math.max(1, Math.min(200, params.maxLines ?? 40));
+  const tail = params.logs
+    .slice(-limit)
+    .map((entry) => `[${entry.label}] ${stripAnsi(entry.text)}`)
+    .join('\n');
+
+  const exitLabel = params.exitCode === null ? 'running (error detected in logs)' : String(params.exitCode);
+
+  return [
+    'Please diagnose and fix the following error:',
+    '',
+    `- **Project:** ${params.projectName}`,
+    `- **Command:** \`${params.command}\``,
+    `- **Exit Code:** ${exitLabel}`,
+    '',
+    '```text',
+    tail || '(no log lines captured)',
+    '```'
+  ].join('\n');
+}
+
 export function extractLocalhostUrls(rawText: string): string[] {
   const clean = stripAnsi(rawText);
   const found: string[] = [];
@@ -166,6 +194,7 @@ export class ProcessManager {
   private readonly callbacks: ProcessManagerCallbacks;
   private readonly activeRuns = new Map<string, ActiveRun>();
   private readonly logBuffers = new Map<string, ProcessLogEntry[]>();
+  private readonly lastRunMeta = new Map<string, { command: string; exitCode: number | null }>();
   private pendingLogs: ProcessLogEntry[] = [];
   private logFlushTimer: NodeJS.Timeout | null = null;
   private playtimeTimer: NodeJS.Timeout | null = null;
@@ -195,6 +224,27 @@ export class ProcessManager {
 
   clearLogs(projectId: string): void {
     this.logBuffers.set(projectId, []);
+  }
+
+  extractErrorTail(projectId: string, maxLines = 40): string | null {
+    const project = this.db.getProject(projectId);
+    const logs = this.logBuffers.get(projectId) ?? [];
+    if (!project || logs.length === 0) return null;
+
+    const meta = this.lastRunMeta.get(projectId);
+    const command =
+      meta?.command ??
+      project.playCommands.map((c) => c.command).filter(Boolean).join(' && ') ??
+      project.executablePath ??
+      '(unknown command)';
+
+    return formatErrorTailMarkdown({
+      projectName: project.name,
+      command: command || '(unknown command)',
+      exitCode: meta?.exitCode ?? null,
+      logs,
+      maxLines
+    });
   }
 
   private pushLog(
@@ -318,6 +368,7 @@ export class ProcessManager {
       const commandId = 'executable';
       const label = path.basename(exePath);
       const cwd = project.rootPath && fs.existsSync(project.rootPath) ? project.rootPath : path.dirname(exePath);
+      this.lastRunMeta.set(project.id, { command: exePath, exitCode: null });
 
       this.pushLog(project.id, commandId, label, 'system', `Launching ${exePath}`);
       const child = spawn(exePath, [], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -344,6 +395,11 @@ export class ProcessManager {
       child.on('exit', (code) => {
         info.exitCode = code;
         info.status = 'exited';
+        const prevMeta = this.lastRunMeta.get(project.id);
+        this.lastRunMeta.set(project.id, {
+          command: prevMeta?.command ?? exePath,
+          exitCode: code
+        });
         this.pushLog(project.id, commandId, label, 'system', `Process exited with code ${code ?? 0}`);
         this.checkRunCompleted(run);
       });
@@ -374,6 +430,10 @@ export class ProcessManager {
     };
     this.activeRuns.set(project.id, run);
     this.syncPlaytimeTimer();
+    this.lastRunMeta.set(project.id, {
+      command: commands.map((c) => c.command).join(' && '),
+      exitCode: null
+    });
 
     for (const cmd of commands) {
       const resolvedCwd = this.resolveCommandCwd(project.rootPath, cmd.cwd);
@@ -389,7 +449,7 @@ export class ProcessManager {
         cwd: resolvedCwd,
         shell: true,
         windowsHide: true,
-        env: { ...process.env, FORCE_COLOR: '1' },
+        env: { ...process.env, FORCE_COLOR: '1', ...(cmd.env ?? {}) },
         stdio: ['ignore', 'pipe', 'pipe']
       });
 
@@ -448,6 +508,14 @@ export class ProcessManager {
       child.on('exit', (code) => {
         info.exitCode = code;
         info.status = code === 0 || run.stopping ? 'exited' : 'error';
+        if (code !== null && code !== 0) {
+          this.lastRunMeta.set(project.id, { command: cmd.command, exitCode: code });
+        } else {
+          const prevMeta = this.lastRunMeta.get(project.id);
+          if (prevMeta && prevMeta.exitCode === null) {
+            this.lastRunMeta.set(project.id, { command: prevMeta.command, exitCode: code });
+          }
+        }
         this.pushLog(project.id, cmd.id, cmd.label, 'system', `Exited with code ${code ?? 0}`);
         this.checkRunCompleted(run);
       });

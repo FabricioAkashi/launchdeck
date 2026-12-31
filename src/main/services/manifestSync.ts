@@ -112,7 +112,8 @@ export class ManifestSyncService {
         label: c.label,
         command: c.command,
         cwd: c.cwd,
-        autoOpenUrl: c.autoOpenUrl
+        autoOpenUrl: c.autoOpenUrl,
+        env: c.env
       }));
     }
     if (manifest.secondaryActions !== undefined) {
@@ -141,6 +142,15 @@ export class ManifestSyncService {
       patch,
       { manifestHash: hash }
     );
+
+    this.db.recordAgentSyncEvent({
+      projectId: updated.id,
+      projectName: updated.name,
+      source: 'manifest',
+      action: 'manifest_sync',
+      changedFields: appliedFields,
+      skippedLockedFields
+    });
 
     if (manifest.sessionNote) {
       const noteObj =

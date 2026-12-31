@@ -10,6 +10,9 @@ const api: LaunchdeckAPI = {
   deleteProject: (id) => ipcRenderer.invoke('projects:delete', id),
   detectFolder: (folderPath) => ipcRenderer.invoke('projects:detectFolder', folderPath),
   fetchUrlMetadata: (url) => ipcRenderer.invoke('projects:fetchUrlMetadata', url),
+  markProjectViewed: (projectId) => ipcRenderer.invoke('project:markViewed', projectId),
+  checkEnvStatus: (projectId) => ipcRenderer.invoke('project:checkEnvStatus', projectId),
+  createEnvFromExample: (projectId) => ipcRenderer.invoke('project:createEnvFromExample', projectId),
 
   // Prompts
   listPrompts: (projectId) => ipcRenderer.invoke('prompts:list', projectId),
@@ -39,6 +42,15 @@ const api: LaunchdeckAPI = {
   getProjectLogs: (projectId) => ipcRenderer.invoke('process:getLogs', projectId),
   clearProjectLogs: (projectId) => ipcRenderer.invoke('process:clearLogs', projectId),
   killPortProcess: (port) => ipcRenderer.invoke('process:killPort', port),
+  extractErrorTail: (projectId, maxLines) => ipcRenderer.invoke('process:extractErrorTail', projectId, maxLines),
+
+  // Live Preview
+  openPreview: (projectId, url, bounds) => ipcRenderer.invoke('preview:open', projectId, url, bounds),
+  closePreview: () => ipcRenderer.invoke('preview:close'),
+  setPreviewBounds: (bounds) => ipcRenderer.invoke('preview:setBounds', bounds),
+  setPreviewSuspended: (suspended) => ipcRenderer.invoke('preview:setSuspended', suspended),
+  reloadPreview: () => ipcRenderer.invoke('preview:reload'),
+  capturePreviewCover: (projectId) => ipcRenderer.invoke('preview:captureCover', projectId),
 
   // Git
   getGitStatus: (projectId) => ipcRenderer.invoke('git:status', projectId),
@@ -64,6 +76,8 @@ const api: LaunchdeckAPI = {
   // Settings & backup
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (settings) => ipcRenderer.invoke('settings:update', settings),
+  setLaunchAtLogin: (enabled) => ipcRenderer.invoke('settings:setLaunchAtLogin', enabled),
+  listAgentSyncEvents: (limit) => ipcRenderer.invoke('sync:listEvents', limit),
   exportBackup: () => ipcRenderer.invoke('backup:export'),
   importBackup: () => ipcRenderer.invoke('backup:import'),
   getBackupJson: () => ipcRenderer.invoke('backup:getJson'),

@@ -2,21 +2,25 @@ import React, { useMemo, useState } from 'react';
 import {
   Activity,
   FolderKanban,
+  Gamepad2,
   Globe,
-  Layers,
+  Home,
   Plus,
   Search,
   Star,
   Terminal,
-  Trash2,
-  Gamepad2
+  Trash2
 } from 'lucide-react';
-import { ACCENT_PALETTE, type Project, type ProjectStatus } from '@shared/types';
+import { ACCENT_PALETTE, type Project } from '@shared/types';
 import { useLauncherStore } from '../store/useLauncherStore';
-import { assetUrl, STATUS_META } from '../utils/format';
+import { assetUrl } from '../utils/format';
 import { getInitials } from './ProceduralCover';
 
-const STATUSES: ProjectStatus[] = ['idea', 'prototype', 'wip', 'shipped', 'archived'];
+function hasUnreadAgentSync(project: Project): boolean {
+  if (!project.lastAgentSyncAt) return false;
+  if (!project.lastViewedAt) return true;
+  return project.lastAgentSyncAt > project.lastViewedAt;
+}
 
 export const Sidebar: React.FC = () => {
   const {
@@ -30,6 +34,8 @@ export const Sidebar: React.FC = () => {
     setSidebarFilter,
     searchQuery,
     setSearchQuery,
+    setAddModalOpen,
+    openProjectContextMenu,
     refreshCollections,
     pushToast
   } = useLauncherStore();
@@ -88,43 +94,34 @@ export const Sidebar: React.FC = () => {
   };
 
   const renderKindIcon = (p: Project) => {
-    if (p.kind === 'url') return <Globe className="w-3 h-3 text-sky-400" aria-hidden="true" />;
-    if (p.kind === 'executable') return <Gamepad2 className="w-3 h-3 text-amber-400" aria-hidden="true" />;
-    return <Terminal className="w-3 h-3 text-slate-400" aria-hidden="true" />;
+    if (p.kind === 'url' || p.launchTarget === 'url') {
+      return <Globe className="w-3 h-3 text-[#646975]" aria-hidden="true" />;
+    }
+    if (p.kind === 'executable') {
+      return <Gamepad2 className="w-3 h-3 text-[#646975]" aria-hidden="true" />;
+    }
+    return <Terminal className="w-3 h-3 text-[#646975]" aria-hidden="true" />;
   };
 
+  // Collapsed Icon-Only Rail
   if (sidebarCollapsed) {
     return (
       <aside
         aria-label="Project Navigation"
-        className="w-[60px] shrink-0 bg-[#10141B] border-r border-[#242E3F] flex flex-col items-center py-3 gap-2 overflow-y-auto"
+        className="w-[56px] shrink-0 rounded-[14px] bg-[#19191D] flex flex-col items-center py-2.5 gap-1.5 overflow-y-auto"
       >
         <button
           type="button"
           onClick={() => setSidebarFilter({ type: 'all' })}
-          title="All Projects"
-          aria-label="All Projects"
-          className={`w-10 h-10 rounded-md flex items-center justify-center transition-colors ${
+          title="Home"
+          aria-label="Home"
+          className={`w-9 h-9 rounded-[10px] flex items-center justify-center transition-colors ${
             selectedProjectId === null && sidebarFilter.type === 'all'
-              ? 'bg-[#1C2431] text-emerald-400 border border-emerald-500/40'
-              : 'text-slate-400 hover:text-slate-100 hover:bg-[#161C26]'
+              ? 'bg-[#25252C] text-[#EAECEF]'
+              : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#202026]'
           }`}
         >
-          <Layers className="w-4 h-4" aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSidebarFilter({ type: 'favorites' })}
-          title="Favorites"
-          aria-label="Favorites"
-          className={`w-10 h-10 rounded-md flex items-center justify-center transition-colors ${
-            selectedProjectId === null && sidebarFilter.type === 'favorites'
-              ? 'bg-[#1C2431] text-amber-400 border border-amber-500/40'
-              : 'text-slate-400 hover:text-slate-100 hover:bg-[#161C26]'
-          }`}
-        >
-          <Star className="w-4 h-4" aria-hidden="true" />
+          <Home className="w-4 h-4" aria-hidden="true" />
         </button>
 
         <button
@@ -132,330 +129,367 @@ export const Sidebar: React.FC = () => {
           onClick={() => setSidebarFilter({ type: 'running' })}
           title={`Running Now (${runningCount})`}
           aria-label={`Running Now (${runningCount})`}
-          className={`relative w-10 h-10 rounded-md flex items-center justify-center transition-colors ${
+          className={`relative w-9 h-9 rounded-[10px] flex items-center justify-center transition-colors ${
             selectedProjectId === null && sidebarFilter.type === 'running'
-              ? 'bg-[#1C2431] text-emerald-400 border border-emerald-500/40'
-              : 'text-slate-400 hover:text-slate-100 hover:bg-[#161C26]'
+              ? 'bg-[#25252C] text-[#3FB984]'
+              : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#202026]'
           }`}
         >
           <Activity className="w-4 h-4" aria-hidden="true" />
           {runningCount > 0 && (
-            <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-emerald-400" />
+            <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-[#3FB984]" />
           )}
         </button>
 
-        <div className="w-7 border-t border-[#242E3F] my-1" />
+        <button
+          type="button"
+          onClick={() => setSidebarFilter({ type: 'favorites' })}
+          title="Favorites"
+          aria-label="Favorites"
+          className={`w-9 h-9 rounded-[10px] flex items-center justify-center transition-colors ${
+            selectedProjectId === null && sidebarFilter.type === 'favorites'
+              ? 'bg-[#25252C] text-[#E5A93B]'
+              : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#202026]'
+          }`}
+        >
+          <Star className="w-4 h-4" aria-hidden="true" />
+        </button>
 
-        <div className="flex flex-col items-center gap-1.5 w-full px-2">
+        <div className="w-6 h-px bg-white/[0.06] my-1" />
+
+        <div className="flex-1 flex flex-col items-center gap-1.5 w-full px-2 overflow-y-auto">
           {visibleSidebarProjects.map((p) => {
             const isSelected = selectedProjectId === p.id;
             const isRunning = Boolean(runningStates[p.id]);
+            const hasUnread = hasUnreadAgentSync(p);
             const thumb = assetUrl(p.coverImage);
             return (
               <button
                 key={p.id}
                 type="button"
                 onClick={() => selectProject(p.id)}
-                title={p.name}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  openProjectContextMenu(p.id, e.clientX, e.clientY);
+                }}
+                title={hasUnread ? `${p.name} (Updated by agent)` : p.name}
                 aria-label={p.name}
-                className={`relative w-10 h-10 rounded-md overflow-hidden flex items-center justify-center text-xs font-bold border transition-colors ${
+                className={`relative w-9 h-9 rounded-[10px] overflow-hidden flex items-center justify-center text-[11px] font-bold transition-all ${
                   isSelected
-                    ? 'border-emerald-400 ring-1 ring-emerald-400/50'
-                    : 'border-[#242E3F] hover:border-[#334155]'
+                    ? 'bg-[#2E2E37] ring-2 ring-[#E07A38]/70'
+                    : 'bg-[#25252C] opacity-80 hover:opacity-100'
                 }`}
-                style={{ backgroundColor: '#161C26', color: p.accentColor }}
+                style={{ color: p.accentColor }}
               >
                 {thumb ? (
                   <img src={thumb} alt="" className="w-full h-full object-cover" />
                 ) : (
                   getInitials(p.name)
                 )}
-                {isRunning && (
-                  <span className="absolute bottom-0.5 right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-400 border-2 border-[#10141B]" />
-                )}
+                {isRunning ? (
+                  <span className="absolute bottom-0.5 right-0.5 w-2 h-2 rounded-full bg-[#3FB984] ring-2 ring-[#19191D]" />
+                ) : hasUnread ? (
+                  <span
+                    title="Updated by agent"
+                    className="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-[#E07A38] ring-2 ring-[#19191D]"
+                  />
+                ) : null}
               </button>
             );
           })}
         </div>
+
+        <button
+          type="button"
+          onClick={() => setAddModalOpen(true)}
+          title="Add Project"
+          aria-label="Add Project"
+          className="mt-1 w-9 h-9 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] flex items-center justify-center transition-colors shrink-0"
+        >
+          <Plus className="w-4 h-4" aria-hidden="true" />
+        </button>
       </aside>
     );
   }
 
   return (
-    <aside
-      aria-label="Project Library Sidebar"
-      className="w-[264px] shrink-0 bg-[#10141B] border-r border-[#242E3F] flex flex-col h-full overflow-hidden"
-    >
-      {/* Search filter */}
-      <div className="p-2.5 border-b border-[#242E3F]">
+    <div className="flex h-full gap-2.5 shrink-0">
+      {/* Zone 1: Slim Nav Rail (164px) */}
+      <nav
+        aria-label="Primary Navigation"
+        className="w-[164px] shrink-0 flex flex-col justify-between py-1"
+      >
+        <div className="space-y-4 overflow-y-auto pr-0.5">
+          <div className="space-y-0.5">
+            <button
+              type="button"
+              onClick={() => setSidebarFilter({ type: 'all' })}
+              className={`w-full px-2.5 py-2 rounded-[10px] flex items-center justify-between text-[13px] transition-colors ${
+                selectedProjectId === null && sidebarFilter.type === 'all'
+                  ? 'bg-[#19191D] text-[#EAECEF] font-medium'
+                  : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#19191D]/60'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Home className="w-4 h-4 shrink-0" aria-hidden="true" />
+                Home
+              </span>
+              <span className="font-mono text-[11px] text-[#646975]">{projects.length}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSidebarFilter({ type: 'running' })}
+              className={`w-full px-2.5 py-2 rounded-[10px] flex items-center justify-between text-[13px] transition-colors ${
+                selectedProjectId === null && sidebarFilter.type === 'running'
+                  ? 'bg-[#19191D] text-[#EAECEF] font-medium'
+                  : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#19191D]/60'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Activity
+                  className={`w-4 h-4 shrink-0 ${runningCount > 0 ? 'text-[#3FB984]' : ''}`}
+                  aria-hidden="true"
+                />
+                Running
+              </span>
+              {runningCount > 0 ? (
+                <span className="font-mono text-[11px] px-1.5 rounded-full bg-[#3FB984]/15 text-[#3FB984]">
+                  {runningCount}
+                </span>
+              ) : (
+                <span className="font-mono text-[11px] text-[#646975]">0</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSidebarFilter({ type: 'favorites' })}
+              className={`w-full px-2.5 py-2 rounded-[10px] flex items-center justify-between text-[13px] transition-colors ${
+                selectedProjectId === null && sidebarFilter.type === 'favorites'
+                  ? 'bg-[#19191D] text-[#EAECEF] font-medium'
+                  : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#19191D]/60'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <Star className="w-4 h-4 shrink-0 text-[#E5A93B]" aria-hidden="true" />
+                Favorites
+              </span>
+              <span className="font-mono text-[11px] text-[#646975]">{favCount}</span>
+            </button>
+          </div>
+
+          {/* Collections */}
+          <div className="space-y-1">
+            <div className="flex items-center justify-between px-2.5">
+              <span className="text-[11px] font-medium text-[#646975]">Collections</span>
+              <button
+                type="button"
+                onClick={() => setCreatingCollection((v) => !v)}
+                aria-label="New Collection"
+                title="New Collection"
+                className="text-[#646975] hover:text-[#EAECEF] p-0.5 rounded hover:bg-[#19191D]"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+
+            {creatingCollection && (
+              <form
+                onSubmit={handleCreateCollection}
+                className="p-2 rounded-[10px] bg-[#19191D] space-y-2"
+              >
+                <input
+                  type="text"
+                  value={newColName}
+                  onChange={(e) => setNewColName(e.target.value)}
+                  placeholder="Collection name..."
+                  autoFocus
+                  className="w-full h-7 px-2 rounded-[8px] bg-[#25252C] text-xs text-[#EAECEF] placeholder:text-[#646975]"
+                />
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1">
+                    {ACCENT_PALETTE.slice(0, 5).map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setNewColColor(c)}
+                        aria-label={`Select color ${c}`}
+                        className={`w-3.5 h-3.5 rounded-full transition-transform ${
+                          newColColor === c ? 'ring-2 ring-white/80 scale-110' : ''
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-2 py-0.5 rounded-[6px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] text-[11px] font-semibold"
+                  >
+                    Save
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {collections.length > 0 ? (
+              <div className="space-y-0.5">
+                {collections.map((col) => {
+                  const active =
+                    selectedProjectId === null &&
+                    sidebarFilter.type === 'collection' &&
+                    sidebarFilter.collectionId === col.id;
+                  return (
+                    <div
+                      key={col.id}
+                      className={`group flex items-center justify-between rounded-[10px] px-2.5 py-1.5 text-xs transition-colors ${
+                        active
+                          ? 'bg-[#19191D] text-[#EAECEF] font-medium'
+                          : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#19191D]/60'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSidebarFilter({ type: 'collection', collectionId: col.id })}
+                        className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                      >
+                        <span
+                          className="w-2 h-2 rounded-full shrink-0"
+                          style={{ backgroundColor: col.color }}
+                        />
+                        <span className="truncate">{col.name}</span>
+                      </button>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <span className="font-mono text-[10px] text-[#646975]">
+                          {col.projectIds.length}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteCollection(col.id, col.name)}
+                          aria-label={`Delete collection ${col.name}`}
+                          className="opacity-0 group-hover:opacity-100 text-[#646975] hover:text-[#E05252] transition-opacity"
+                        >
+                          <Trash2 className="w-3 h-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              !creatingCollection && (
+                <p className="px-2.5 text-[11px] text-[#646975]">No collections yet</p>
+              )
+            )}
+          </div>
+        </div>
+
+        {/* Bottom-left Add Project Pill */}
+        <div className="pt-2">
+          <button
+            type="button"
+            onClick={() => setAddModalOpen(true)}
+            className="ld-press w-full h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-[#EAECEF] text-xs font-medium flex items-center justify-center gap-1.5"
+          >
+            <Plus className="w-3.5 h-3.5 text-[#E07A38]" aria-hidden="true" />
+            Add Project
+          </button>
+        </div>
+      </nav>
+
+      {/* Zone 2: Floating Matte Projects Panel (204px) */}
+      <aside
+        aria-label="Projects List"
+        className="w-[204px] shrink-0 rounded-[14px] bg-[#19191D] flex flex-col overflow-hidden p-2.5 gap-2"
+      >
         <div className="relative">
           <Search
-            className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+            className="w-3.5 h-3.5 text-[#646975] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
           />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Filter library..."
-            aria-label="Filter library"
-            className="w-full h-8 pl-8 pr-2.5 rounded-md bg-[#0B0E13] border border-[#242E3F] focus:border-emerald-500/70 text-xs text-slate-100 placeholder:text-slate-500 outline-none"
+            placeholder="Filter projects..."
+            aria-label="Filter projects"
+            className="w-full h-8 pl-8 pr-2.5 rounded-[10px] bg-[#25252C] text-xs text-[#EAECEF] placeholder:text-[#646975]"
           />
         </div>
-      </div>
 
-      {/* Smart Views & Collections */}
-      <div className="px-2 py-2 border-b border-[#242E3F] space-y-0.5">
-        <button
-          type="button"
-          onClick={() => setSidebarFilter({ type: 'all' })}
-          className={`w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs transition-colors ${
-            selectedProjectId === null && sidebarFilter.type === 'all'
-              ? 'bg-[#1C2431] text-slate-100 font-semibold'
-              : 'text-slate-300 hover:bg-[#161C26]'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <Layers className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-            All Projects
-          </span>
-          <span className="font-mono text-[11px] text-slate-500">{projects.length}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSidebarFilter({ type: 'favorites' })}
-          className={`w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs transition-colors ${
-            selectedProjectId === null && sidebarFilter.type === 'favorites'
-              ? 'bg-[#1C2431] text-slate-100 font-semibold'
-              : 'text-slate-300 hover:bg-[#161C26]'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <Star className="w-3.5 h-3.5 text-amber-400" aria-hidden="true" />
-            Favorites
-          </span>
-          <span className="font-mono text-[11px] text-slate-500">{favCount}</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setSidebarFilter({ type: 'running' })}
-          className={`w-full px-2.5 py-1.5 rounded-md flex items-center justify-between text-xs transition-colors ${
-            selectedProjectId === null && sidebarFilter.type === 'running'
-              ? 'bg-[#1C2431] text-slate-100 font-semibold'
-              : 'text-slate-300 hover:bg-[#161C26]'
-          }`}
-        >
-          <span className="flex items-center gap-2">
-            <Activity
-              className={`w-3.5 h-3.5 ${runningCount > 0 ? 'text-emerald-400' : 'text-slate-400'}`}
-              aria-hidden="true"
-            />
-            Running Now
-          </span>
-          {runningCount > 0 ? (
-            <span className="font-mono text-[11px] px-1.5 rounded bg-emerald-500/20 text-emerald-300">
-              {runningCount}
-            </span>
+        <div className="flex-1 overflow-y-auto space-y-0.5 pr-0.5">
+          {visibleSidebarProjects.length === 0 ? (
+            <div className="px-2 py-8 text-center text-xs text-[#646975]">
+              <FolderKanban className="w-5 h-5 mx-auto mb-1.5 text-[#646975]/70" aria-hidden="true" />
+              No matching projects
+            </div>
           ) : (
-            <span className="font-mono text-[11px] text-slate-500">0</span>
-          )}
-        </button>
-
-        {/* Status Pills */}
-        <div className="pt-2 px-1">
-          <div className="text-[11px] font-medium text-slate-500 mb-1.5 px-1">Status</div>
-          <div className="flex flex-wrap gap-1">
-            {STATUSES.map((st) => {
-              const active = sidebarFilter.type === 'status' && sidebarFilter.status === st;
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() =>
-                    setSidebarFilter(active ? { type: 'all' } : { type: 'status', status: st })
-                  }
-                  className={`px-2 py-0.5 rounded text-[11px] border transition-colors ${
-                    active
-                      ? `${STATUS_META[st].bg} ${STATUS_META[st].text} ${STATUS_META[st].border} font-medium`
-                      : 'bg-[#0B0E13] text-slate-400 border-[#242E3F] hover:text-slate-200'
-                  }`}
-                >
-                  {STATUS_META[st].label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Collections */}
-        <div className="pt-2.5">
-          <div className="flex items-center justify-between px-2 mb-1">
-            <span className="text-[11px] font-medium text-slate-500">Collections</span>
-            <button
-              type="button"
-              onClick={() => setCreatingCollection((v) => !v)}
-              aria-label="New Collection"
-              title="New Collection"
-              className="text-slate-400 hover:text-slate-100 p-0.5 rounded hover:bg-[#1C2431]"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          </div>
-
-          {creatingCollection && (
-            <form onSubmit={handleCreateCollection} className="px-2 pb-2 space-y-1.5">
-              <input
-                type="text"
-                value={newColName}
-                onChange={(e) => setNewColName(e.target.value)}
-                placeholder="Collection name..."
-                autoFocus
-                className="w-full h-7 px-2 rounded bg-[#0B0E13] border border-[#334155] text-xs text-slate-100 outline-none focus:border-emerald-500"
-              />
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-1">
-                  {ACCENT_PALETTE.slice(0, 6).map((c) => (
-                    <button
-                      key={c}
-                      type="button"
-                      onClick={() => setNewColColor(c)}
-                      aria-label={`Select color ${c}`}
-                      className={`w-4 h-4 rounded-full border ${
-                        newColColor === c ? 'border-white scale-110' : 'border-transparent'
-                      }`}
-                      style={{ backgroundColor: c }}
-                    />
-                  ))}
-                </div>
-                <button
-                  type="submit"
-                  className="px-2 py-0.5 rounded bg-emerald-500 text-[#04130D] text-[11px] font-semibold hover:bg-emerald-400"
-                >
-                  Save
-                </button>
-              </div>
-            </form>
-          )}
-
-          {collections.length > 0 && (
-            <div className="space-y-0.5">
-              {collections.map((col) => {
-                const active =
-                  sidebarFilter.type === 'collection' && sidebarFilter.collectionId === col.id;
+            <ul className="space-y-0.5">
+              {visibleSidebarProjects.map((project) => {
+                const isSelected = selectedProjectId === project.id;
+                const isRunning = Boolean(runningStates[project.id]);
+                const hasUnread = hasUnreadAgentSync(project);
+                const thumb = assetUrl(project.coverImage);
                 return (
-                  <div
-                    key={col.id}
-                    className={`group flex items-center justify-between rounded-md px-2.5 py-1 text-xs ${
-                      active
-                        ? 'bg-[#1C2431] text-slate-100 font-semibold'
-                        : 'text-slate-300 hover:bg-[#161C26]'
-                    }`}
-                  >
+                  <li key={project.id}>
                     <button
                       type="button"
-                      onClick={() => setSidebarFilter({ type: 'collection', collectionId: col.id })}
-                      className="flex items-center gap-2 flex-1 min-w-0 text-left"
+                      onClick={() => selectProject(project.id)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        openProjectContextMenu(project.id, e.clientX, e.clientY);
+                      }}
+                      className={`w-full px-2 py-1.5 rounded-[10px] flex items-center gap-2.5 text-left transition-all duration-150 ease-out ${
+                        isSelected
+                          ? 'bg-[#25252C] text-[#EAECEF] font-medium translate-x-0.5'
+                          : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#202026] hover:translate-x-0.5'
+                      }`}
                     >
                       <span
-                        className="w-2 h-2 rounded-sm shrink-0"
-                        style={{ backgroundColor: col.color }}
-                      />
-                      <span className="truncate">{col.name}</span>
-                    </button>
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      <span className="font-mono text-[11px] text-slate-500">
-                        {col.projectIds.length}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void handleDeleteCollection(col.id, col.name)}
-                        aria-label={`Delete collection ${col.name}`}
-                        className="opacity-0 group-hover:opacity-100 text-slate-500 hover:text-red-400 transition-opacity"
+                        className="relative w-6 h-6 rounded-[7px] shrink-0 overflow-hidden flex items-center justify-center text-[10px] font-bold bg-[#111113]"
+                        style={{ color: project.accentColor }}
                       >
-                        <Trash2 className="w-3 h-3" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </div>
+                        {thumb ? (
+                          <img src={thumb} alt="" className="w-full h-full object-cover" />
+                        ) : (
+                          getInitials(project.name)
+                        )}
+                      </span>
+
+                      <span
+                        className={`flex-1 min-w-0 text-[12.5px] truncate ${
+                          isRunning ? 'text-[#3FB984] font-medium' : ''
+                        }`}
+                      >
+                        {project.name}
+                      </span>
+
+                      <span className="shrink-0 flex items-center gap-1.5">
+                        {hasUnread && (
+                          <span
+                            title="Updated by agent"
+                            aria-label="Updated by agent"
+                            className="w-1.5 h-1.5 rounded-full bg-[#E07A38]"
+                          />
+                        )}
+                        {isRunning ? (
+                          <span
+                            title="Running"
+                            className="w-2 h-2 rounded-full bg-[#3FB984]"
+                            aria-label="Running"
+                          />
+                        ) : (
+                          renderKindIcon(project)
+                        )}
+                      </span>
+                    </button>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
         </div>
-      </div>
-
-      {/* Scrollable Project List */}
-      <div className="flex-1 overflow-y-auto px-2 py-2">
-        <div className="flex items-center justify-between px-2 mb-1.5">
-          <span className="text-[11px] font-medium text-slate-500">
-            Projects ({visibleSidebarProjects.length})
-          </span>
-        </div>
-
-        {visibleSidebarProjects.length === 0 ? (
-          <div className="px-2 py-6 text-center text-xs text-slate-500">
-            <FolderKanban className="w-5 h-5 mx-auto mb-1.5 text-slate-600" aria-hidden="true" />
-            No matching projects
-          </div>
-        ) : (
-          <ul className="space-y-0.5">
-            {visibleSidebarProjects.map((project) => {
-              const isSelected = selectedProjectId === project.id;
-              const isRunning = Boolean(runningStates[project.id]);
-              const thumb = assetUrl(project.coverImage);
-              return (
-                <li key={project.id}>
-                  <button
-                    type="button"
-                    onClick={() => selectProject(project.id)}
-                    className={`w-full px-2 py-1.5 rounded-md flex items-center gap-2.5 text-left transition-colors ${
-                      isSelected
-                        ? 'bg-[#1C2431] text-slate-50 border border-[#334155]'
-                        : 'text-slate-300 hover:bg-[#161C26] border border-transparent'
-                    }`}
-                  >
-                    <span
-                      className="relative w-6 h-6 rounded shrink-0 overflow-hidden flex items-center justify-center text-[10px] font-bold border border-[#242E3F]"
-                      style={{ backgroundColor: '#0B0E13', color: project.accentColor }}
-                    >
-                      {thumb ? (
-                        <img src={thumb} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        getInitials(project.name)
-                      )}
-                    </span>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span
-                          className={`text-xs truncate ${
-                            isRunning ? 'text-emerald-300 font-medium' : ''
-                          }`}
-                        >
-                          {project.name}
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-1.5 shrink-0">
-                      {isRunning ? (
-                        <span
-                          title="Running"
-                          className="w-2 h-2 rounded-full bg-emerald-400"
-                          aria-label="Running"
-                        />
-                      ) : (
-                        renderKindIcon(project)
-                      )}
-                    </div>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </div>
-    </aside>
+      </aside>
+    </div>
   );
 };

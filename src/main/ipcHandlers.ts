@@ -7,6 +7,7 @@ import type {
   CreatePromptInput,
   LockableProjectField,
   McpServerConfig,
+  PreviewBounds,
   SecondaryAction,
   UpdateProjectInput,
   UpdatePromptInput
@@ -15,10 +16,15 @@ import type { AgentBridgeService } from './services/agentBridge';
 import type { AntigravityDiscoveryService } from './services/antigravityDiscovery';
 import type { AssetStore } from './services/assetStore';
 import type { LaunchdeckDatabase } from './services/database';
-import { detectProjectInFolder } from './services/detector';
+import {
+  checkEnvStatusForFolder,
+  createEnvFromExampleForFolder,
+  detectProjectInFolder
+} from './services/detector';
 import { listExternalTools, openTargetInTool } from './services/externalTools';
 import { getGitStatusForFolder } from './services/gitService';
 import { buildMcpClientSnippet, type LaunchdeckMcpServer } from './services/mcpServer';
+import type { PreviewManager } from './services/previewManager';
 import { killWindowsPortProcess, type ProcessManager } from './services/processManager';
 import type { FolderScanner } from './services/scanner';
 import { captureWebScreenshot, fetchUrlMetadata } from './services/screenshotService';
@@ -29,10 +35,12 @@ export interface IpcDeps {
   assets: AssetStore;
   scanner: FolderScanner;
   processManager: ProcessManager;
+  previewManager: PreviewManager;
   antigravityDiscovery: AntigravityDiscoveryService;
   agentBridge: AgentBridgeService;
   mcpServer: LaunchdeckMcpServer;
   updater: UpdaterService;
+  setLaunchAtLogin: (enabled: boolean) => AppSettings;
   getWindow: () => BrowserWindow | null;
   notifyProjectsChanged: () => void;
 }
@@ -43,10 +51,12 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     assets,
     scanner,
     processManager,
+    previewManager,
     antigravityDiscovery,
     agentBridge,
     mcpServer,
     updater,
+    setLaunchAtLogin,
     getWindow,
     notifyProjectsChanged
   } = deps;
@@ -91,6 +101,39 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle('projects:detectFolder', (_e, folderPath: string) => detectProjectInFolder(folderPath));
 
   ipcMain.handle('projects:fetchUrlMetadata', (_e, url: string) => fetchUrlMetadata(url));
+
+  ipcMain.handle('project:markViewed', (_e, projectId: string) => {
+    const updated = db.markProjectViewed(projectId);
+    if (updated) notifyProjectsChanged();
+    return updated;
+  });
+
+  ipcMain.handle('project:checkEnvStatus', (_e, projectId: string) => {
+    const project = db.getProject(projectId);
+    return checkEnvStatusForFolder(project?.rootPath ?? null);
+  });
+
+  ipcMain.handle('project:createEnvFromExample', async (_e, projectId: string) => {
+    const project = db.getProject(projectId);
+    const result = createEnvFromExampleForFolder(project?.rootPath ?? null);
+    if (result.envPath) {
+      const settings = db.getSettings();
+      const tools = listExternalTools(settings);
+      const preferredIde = tools.find(
+        (t) => t.detected && t.commandOrPath && t.id !== 'terminal'
+      );
+      if (preferredIde) {
+        try {
+          openTargetInTool(preferredIde.id, result.envPath, settings);
+        } catch {
+          await shell.openPath(result.envPath);
+        }
+      } else {
+        await shell.openPath(result.envPath);
+      }
+    }
+    return result;
+  });
 
   // ---- Prompts & Notes ----
   ipcMain.handle('prompts:list', (_e, projectId: string) => db.listPrompts(projectId));
@@ -145,6 +188,29 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle('process:getLogs', (_e, projectId: string) => processManager.getLogs(projectId));
   ipcMain.handle('process:clearLogs', (_e, projectId: string) => processManager.clearLogs(projectId));
   ipcMain.handle('process:killPort', (_e, port: number) => killWindowsPortProcess(port));
+  ipcMain.handle('process:extractErrorTail', (_e, projectId: string, maxLines?: number) =>
+    processManager.extractErrorTail(projectId, maxLines)
+  );
+
+  // ---- Opt-In Live Preview (WebContentsView) ----
+  ipcMain.handle('preview:open', (_e, projectId: string, url: string, bounds: PreviewBounds) =>
+    previewManager.open(projectId, url, bounds)
+  );
+  ipcMain.handle('preview:close', () => {
+    previewManager.destroy();
+  });
+  ipcMain.handle('preview:setBounds', (_e, bounds: PreviewBounds) => {
+    previewManager.setBounds(bounds);
+  });
+  ipcMain.handle('preview:setSuspended', (_e, suspended: boolean) => {
+    previewManager.setSuspended(suspended);
+  });
+  ipcMain.handle('preview:reload', () => {
+    previewManager.reload();
+  });
+  ipcMain.handle('preview:captureCover', (_e, projectId: string) =>
+    previewManager.captureCover(projectId)
+  );
 
   // ---- Git ----
   ipcMain.handle('git:status', (_e, projectId: string) => {
@@ -278,6 +344,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   // ---- Settings & Backup ----
   ipcMain.handle('settings:get', () => db.getSettings());
   ipcMain.handle('settings:update', (_e, partial: Partial<AppSettings>) => db.updateSettings(partial));
+  ipcMain.handle('settings:setLaunchAtLogin', (_e, enabled: boolean) => setLaunchAtLogin(enabled));
+  ipcMain.handle('sync:listEvents', (_e, limit = 50) => db.listAgentSyncEvents(limit));
 
   ipcMain.handle('backup:getJson', () => db.exportBackup());
 

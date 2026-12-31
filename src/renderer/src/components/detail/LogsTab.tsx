@@ -1,8 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, Copy, ExternalLink, Search, Trash2, Zap } from 'lucide-react';
+import { AlertTriangle, Bug, Copy, ExternalLink, Search, Trash2, Zap } from 'lucide-react';
 import type { Project } from '@shared/types';
 import { useLauncherStore } from '../../store/useLauncherStore';
 import { AnsiLine } from '../../utils/ansi';
+
+const ERROR_LOG_PATTERN =
+  /(?:Error:|TypeError:|SyntaxError:|ReferenceError:|Failed to compile|TS\d{4}:|Exited with code [1-9])/i;
 
 export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
   const {
@@ -10,6 +13,7 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
     runningStates,
     clearProjectLogs,
     restartProject,
+    setPendingPromptDraft,
     pushToast
   } = useLauncherStore();
 
@@ -17,10 +21,19 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
   const [filterText, setFilterText] = useState('');
   const [autoScroll, setAutoScroll] = useState(true);
   const [freeingPort, setFreeingPort] = useState(false);
+  const [extractingError, setExtractingError] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const logs = logsByProject[project.id] ?? [];
   const running = runningStates[project.id];
+
+  const hasDetectedError = useMemo(() => {
+    if (running?.processes.some((p) => p.status === 'error' || (p.exitCode !== null && p.exitCode !== 0))) {
+      return true;
+    }
+    const recent = logs.slice(-80);
+    return recent.some((entry) => ERROR_LOG_PATTERN.test(entry.text));
+  }, [running, logs]);
 
   const commandTabs = useMemo(() => {
     const map = new Map<string, string>();
@@ -53,6 +66,23 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
     pushToast('Copied logs to clipboard.', 'success');
   };
 
+  const handleSendErrorToAgent = async () => {
+    setExtractingError(true);
+    try {
+      const markdown = await window.launchdeck.extractErrorTail(project.id, 40);
+      if (!markdown) {
+        pushToast('No log lines available to send.', 'info');
+        return;
+      }
+      setPendingPromptDraft({ projectId: project.id, text: markdown });
+      pushToast('Loaded error diagnostic into the Agent Prompt bar — press Send.', 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setExtractingError(false);
+    }
+  };
+
   const handleFreePortAndRestart = async (port: number) => {
     setFreeingPort(true);
     try {
@@ -74,19 +104,19 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
       {running?.portConflict && (
         <div
           role="alert"
-          className="rounded-lg bg-amber-950/50 border border-amber-600/50 px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+          className="rounded-[12px] bg-[#2E261A] px-4 py-3 flex flex-wrap items-center justify-between gap-3"
         >
-          <div className="flex items-center gap-2.5 text-xs text-amber-200">
-            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" aria-hidden="true" />
+          <div className="flex items-center gap-2.5 text-xs text-[#F3CF86]">
+            <AlertTriangle className="w-4 h-4 text-[#E5A93B] shrink-0" aria-hidden="true" />
             <span>
-              Port <code className="font-mono font-bold text-amber-100">{running.portConflict.port}</code> is already in use ({running.portConflict.label}).
+              Port <code className="font-mono font-bold text-[#EAECEF]">{running.portConflict.port}</code> is already in use ({running.portConflict.label}).
             </span>
           </div>
           <button
             type="button"
             disabled={freeingPort}
             onClick={() => void handleFreePortAndRestart(running.portConflict!.port)}
-            className="h-7 px-3 rounded bg-amber-500 hover:bg-amber-400 text-[#1C1200] font-semibold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-60"
+            className="h-7 px-3 rounded-[8px] bg-[#E5A93B] hover:bg-[#EEBA57] text-[#111113] font-semibold text-xs flex items-center gap-1.5 transition-colors disabled:opacity-60"
           >
             <Zap className="w-3.5 h-3.5" aria-hidden="true" />
             {freeingPort ? 'Freeing port...' : `Free Port ${running.portConflict.port} & Restart`}
@@ -94,19 +124,41 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
         </div>
       )}
 
+      {/* Crash / Error Detection Banner */}
+      {hasDetectedError && !running?.portConflict && (
+        <div
+          role="alert"
+          className="rounded-[12px] bg-[#2A191B] border border-[#E05252]/20 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 text-xs text-[#F9B4B4]">
+            <Bug className="w-4 h-4 text-[#E05252] shrink-0" aria-hidden="true" />
+            <span>Error or non-zero exit detected in recent console output.</span>
+          </div>
+          <button
+            type="button"
+            disabled={extractingError}
+            onClick={() => void handleSendErrorToAgent()}
+            className="ld-press h-7 px-3 rounded-[8px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Bug className="w-3.5 h-3.5" aria-hidden="true" />
+            {extractingError ? 'Preparing...' : 'Send Error to Agent'}
+          </button>
+        </div>
+      )}
+
       {/* Detected Localhost URLs Strip */}
       {running && running.detectedUrls.length > 0 && (
-        <div className="rounded-lg bg-[#10141B] border border-emerald-500/30 px-3.5 py-2 flex flex-wrap items-center gap-2">
-          <span className="text-[11px] font-medium text-emerald-300">Detected URLs:</span>
+        <div className="rounded-[12px] bg-[#202026] px-3.5 py-2 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-medium text-[#3FB984]">Live URLs:</span>
           {running.detectedUrls.map((url) => (
             <button
               key={url}
               type="button"
               onClick={() => void window.launchdeck.openUrl(url)}
-              className="px-2 py-0.5 rounded bg-[#0B0E13] border border-[#242E3F] hover:border-sky-400/60 font-mono text-xs text-sky-300 inline-flex items-center gap-1.5"
+              className="px-2.5 py-0.5 rounded-full bg-[#25252C] hover:bg-[#2E2E37] font-mono text-xs text-[#EAECEF] inline-flex items-center gap-1.5"
             >
               {url}
-              <ExternalLink className="w-3 h-3" aria-hidden="true" />
+              <ExternalLink className="w-3 h-3 text-[#9297A3]" aria-hidden="true" />
             </button>
           ))}
         </div>
@@ -114,14 +166,14 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
 
       {/* Console Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setSelectedCommandId('all')}
-            className={`h-7 px-2.5 rounded text-xs border ${
+            className={`h-7 px-2.5 rounded-[8px] text-xs transition-colors ${
               selectedCommandId === 'all'
-                ? 'bg-[#1C2431] text-slate-100 border-[#334155] font-medium'
-                : 'bg-[#10141B] text-slate-400 border-[#242E3F] hover:text-slate-200'
+                ? 'bg-[#25252C] text-[#EAECEF] font-medium'
+                : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#202026]'
             }`}
           >
             All ({logs.length})
@@ -131,10 +183,10 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
               key={cmdId}
               type="button"
               onClick={() => setSelectedCommandId(cmdId)}
-              className={`h-7 px-2.5 rounded text-xs border ${
+              className={`h-7 px-2.5 rounded-[8px] text-xs transition-colors ${
                 selectedCommandId === cmdId
-                  ? 'bg-[#1C2431] text-slate-100 border-[#334155] font-medium'
-                  : 'bg-[#10141B] text-slate-400 border-[#242E3F] hover:text-slate-200'
+                  ? 'bg-[#25252C] text-[#EAECEF] font-medium'
+                  : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#202026]'
               }`}
             >
               {label}
@@ -145,7 +197,7 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
         <div className="flex items-center gap-2">
           <div className="relative">
             <Search
-              className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-3.5 h-3.5 text-[#646975] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
@@ -154,25 +206,40 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
               onChange={(e) => setFilterText(e.target.value)}
               placeholder="Search logs..."
               aria-label="Search logs"
-              className="h-7 w-44 pl-8 pr-2 rounded bg-[#10141B] border border-[#242E3F] text-xs text-slate-200 placeholder:text-slate-600 outline-none focus:border-emerald-500"
+              className="h-7 w-40 pl-8 pr-2 rounded-[8px] bg-[#25252C] text-xs text-[#EAECEF] placeholder:text-[#646975]"
             />
           </div>
 
-          <label className="inline-flex items-center gap-1.5 text-xs text-slate-400 select-none">
+          <label className="inline-flex items-center gap-1.5 text-xs text-[#9297A3] select-none">
             <input
               type="checkbox"
               checked={autoScroll}
               onChange={(e) => setAutoScroll(e.target.checked)}
-              className="accent-emerald-500"
+              className="accent-[#E07A38]"
             />
             Auto-scroll
           </label>
 
           <button
             type="button"
+            onClick={() => void handleSendErrorToAgent()}
+            disabled={logs.length === 0 || extractingError}
+            title="Copy formatted last 40 log lines into the Agent Prompt bar"
+            className={`h-7 px-2.5 rounded-[8px] text-xs flex items-center gap-1.5 disabled:opacity-40 transition-colors ${
+              hasDetectedError
+                ? 'bg-[#E07A38]/20 hover:bg-[#E07A38]/30 text-[#EA8949] font-medium'
+                : 'bg-[#25252C] hover:bg-[#2E2E37] text-[#EAECEF]'
+            }`}
+          >
+            <Bug className="w-3 h-3" aria-hidden="true" />
+            Send Error to Agent
+          </button>
+
+          <button
+            type="button"
             onClick={() => void handleCopyLogs()}
             disabled={filteredLogs.length === 0}
-            className="h-7 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1 disabled:opacity-40"
+            className="h-7 px-2.5 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1 disabled:opacity-40"
           >
             <Copy className="w-3 h-3" aria-hidden="true" />
             Copy
@@ -182,7 +249,7 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
             type="button"
             onClick={() => void clearProjectLogs(project.id)}
             disabled={logs.length === 0}
-            className="h-7 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-300 hover:text-red-300 flex items-center gap-1 disabled:opacity-40"
+            className="h-7 px-2.5 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#9297A3] hover:text-[#E05252] flex items-center gap-1 disabled:opacity-40"
           >
             <Trash2 className="w-3 h-3" aria-hidden="true" />
             Clear
@@ -193,10 +260,10 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
       {/* Terminal Output Panel */}
       <div
         ref={scrollRef}
-        className="h-[430px] overflow-y-auto rounded-lg bg-[#080A0E] border border-[#242E3F] p-3 font-mono text-xs leading-5"
+        className="h-[460px] overflow-y-auto rounded-[12px] bg-[#111113] p-3.5 font-mono text-xs leading-5"
       >
         {filteredLogs.length === 0 ? (
-          <div className="h-full flex items-center justify-center text-slate-500 text-xs">
+          <div className="h-full flex items-center justify-center text-[#646975] text-xs">
             {logs.length === 0
               ? 'No console output yet. Click RUN to start this project and stream logs here.'
               : 'No log lines match your filter.'}
@@ -205,13 +272,13 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
           filteredLogs.map((entry) => (
             <div
               key={entry.id}
-              className="flex items-start gap-2.5 py-0.5 hover:bg-white/[0.02] px-1 rounded whitespace-pre-wrap break-all"
+              className="flex items-start gap-2.5 py-0.5 hover:bg-white/[0.025] px-1 rounded whitespace-pre-wrap break-all"
             >
-              <span className="text-[10px] text-slate-600 shrink-0 select-none pt-0.5">
+              <span className="text-[10px] text-[#646975] shrink-0 select-none pt-0.5">
                 {entry.timestamp.slice(11, 19)}
               </span>
               {commandTabs.length > 1 && (
-                <span className="text-[10px] px-1.5 rounded bg-[#161C26] text-slate-400 shrink-0 select-none">
+                <span className="text-[10px] px-1.5 rounded bg-[#25252C] text-[#9297A3] shrink-0 select-none">
                   {entry.label}
                 </span>
               )}

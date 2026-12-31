@@ -1,0 +1,91 @@
+# Launchdeck — Current State & Release History
+
+- **Repository**: https://github.com/FabricioAkashi/launchdeck
+- **Local Path**: `C:\dev\launchdeck`
+- **Latest Published Release**: `v0.2.0` (2026-12-31)
+- **Runtime Data Path**: `%APPDATA%\Launchdeck\` (`launchdeck.db` + `covers/`)
+- **Stack**: Electron 35, React 19, TypeScript, Vite (`electron-vite`), Tailwind CSS v4, Zustand, `sql.js` (WASM SQLite), `@modelcontextprotocol/sdk`, `electron-updater`, Vitest
+
+---
+
+## Current State of the App
+
+### 1. Core Desktop Launcher
+- **Matte Studio UI (Warm Obsidian + Amber Copper)**: Floating 3-pane desktop layout (`#111113` canvas, `#19191D` floating panels, `#25252C` matte controls, `#E07A38` Amber Copper primary CTA, `#3FB984` Muted Sage live state), fluid `--ease-out-expo` sliding pills & micro-animations, custom multi-size Warm Obsidian + Amber Copper app/tray icon (`resources/icon.ico`, `icon.png`, `tray-icon.png`), collapsible left sidebar, Home cover-art shelf, right-hand floating Project Inspector rail, and `Ctrl+K` Command Palette.
+- **Opt-In Single-Instance Live Preview (`WebContentsView`)**: Defaults to static cover art (0 MB overhead) with a segmented **`Cover | Live`** toggle on projects with a running localhost URL or live URL. Runs inside a sandboxed `temp-preview` partition with rounded `10px` native corners, Reload, Desktop / Mobile (`390px`) viewport switch, 1-click **Snap Cover**, external link routing, automatic modal/palette/menu suspension, and native right-click context menu (Back/Forward, Reload, Copy/Paste, Open/Copy Link, Snap Cover, Inspect Element).
+- **Right-Click Context Menus**: Matte project context menu across the Sidebar and Home Shelf cards (Run/Stop/Restart, Open Live URL, Open in IDE, Open Folder, Copy Path/URL, Logs/Prompts/Config, Favorite, Hide, Remove) plus native edit context menus on text inputs/selections.
+- **Universal Project Support**: Manages local code/dev-server projects (Node, Vite, Next.js, Python, monorepo multi-command), standalone executables/games (`.exe`, Unity, Godot), and hosted web URLs (Vercel, Lovable, etc.).
+- **RUN Button, `.env` Hygiene & Per-Command Env Vars**: Primary **RUN** button supports toggling between **Local** (commands/binary) and **URL** (live deployment), collapsible per-command `KEY=VALUE` env overrides in Config, and automatic `Missing .env` detection with 1-click **Create from Example** in the Inspector.
+- **Process Manager, Logs & Send Error to Agent**: Concurrent background processes, real-time ANSI-colored stdout/stderr log viewer (`Logs` tab), automatic `localhost` URL detection & browser open, inline `EADDRINUSE` port conflict alert with 1-click **Free Port & Restart**, 1-click **Send Error to Agent** (extracts ANSI-stripped Markdown diagnostic tail into the docked bottom Agent Prompt bar), Windows process-tree termination (`taskkill /T /F`), and idle-gated 30s playtime tracking.
+- **Windows Startup & Low-Memory Tray Mode**: Optional **Start Launchdeck minimized to tray with Windows** (`--hidden`, packaged builds only), reliable Windows window reveal on normal launch, and optional **Low-Memory Tray Mode** (unloads the hidden renderer window after 60s in tray while keeping running projects, scanner, and MCP alive).
+- **Artwork & Live Screenshots**: Deterministic procedural cover cards when no custom image is set; custom upload/drag-drop/paste; 1-click **Capture / Snap Cover** (reuses active Live Preview when open, or falls back to an isolated ephemeral `BrowserWindow` with `temp-screenshot` partition); served via privileged `launchdeck-asset://` protocol with `path.basename` path-traversal protection; replaced PNGs are automatically deleted from disk.
+- **Git & Developer Tools**: Live Git branch, dirty file count, latest commit, and SSH/HTTPS remote links; quick-open buttons for auto-detected/configurable IDEs and terminals (VS Code, Antigravity, Cursor, Windsurf, Windows Terminal, Explorer).
+- **Prompts & Notes Vault**: Per-project Markdown vault (`Prompt`, `Spec`, `Chat Link`, `Idea`) with auto-indexed repo specs (`AGENTS.md`, `CLAUDE.md`, `README.md`), copy-to-clipboard, docked bottom Agent Prompt bar, and JSON Backup/Restore in Settings.
+
+### 2. Agent & MCP Integration
+- **Local Loopback MCP Server**: Bound strictly to `127.0.0.1:48215/mcp` with loopback `Host`/`Origin` enforcement (`403`), constant-time Bearer token auth (`401`), `413 Payload Too Large` guard, and media path-traversal/extension validation, exposing 6 tools:
+  - `launchdeck_list_projects` (includes `hasCoverImage`, `hasHeroImage`, `isRunning`, `pendingPromptCount`)
+  - `launchdeck_upsert_project` (Zod-validated, respects user `lockedFields`)
+  - `launchdeck_set_media` (`filePath`, `imageUrl`, `base64Png`, or `captureFromUrl` with Live Preview capture reuse, traversal/extension guard, 10MB/MIME limit, and orphan PNG cleanup)
+  - `launchdeck_log_session` (appends `Agent Log` entries)
+  - `launchdeck_get_pending_prompts` (fetches user-queued prompts)
+  - `launchdeck_control_project` (`start` / `stop` / `status`)
+- **Sync Activity & Unread Indicators**: Tracks the latest 50 automated sync events (`agent_sync_events` in Settings → Recent Sync Activity) and displays a subtle Amber Copper unread dot on projects updated by agents since last viewed (`lastAgentSyncAt > lastViewedAt`).
+- **Antigravity Integration**:
+  - Workspace auto-discovery from Antigravity's `storage.json` and `workspaceStorage/*/workspace.json` + AI tool marker detection (`.gemini`, `.agents`, `.cursor`, `.claude`, `.windsurfrules`).
+  - `.launchdeck.json` manifest watcher with SHA-256 skip-unchanged hashing and `lockedFields` protection.
+  - 4-mode **Send to Agent** prompt dispatch (`Copy & Focus Antigravity`, `Queue for MCP Pickup`, `Open Terminal (agy)`, `Run Headless (agy -p)`).
+  - Connected in global Antigravity `mcp_config.json` and global rule `launchdeck.md`.
+- **Scheduled Background Automation (`Launchdeck Daily Sync`)**:
+  - Enabled and running (`SIDECAR_STATUS_RUNNING`) on `CRON_TZ=America/Sao_Paulo 0 9 * * *` (daily at 9:00 AM, `flash_lite`).
+  - Syncs missing/changed metadata and only captures screenshots when `hasCoverImage` is `false` or a live URL changed.
+
+### 3. Auto-Updates & Release Pipeline
+- **Silent In-Place Updates**: `electron-updater` checks GitHub Releases 5 seconds after startup and every 15 minutes in the background, auto-downloads new NSIS updates quietly, shows a **Restart to Update** button in the TopBar + Tray menu, and applies silently with automatic relaunch (`quitAndInstall(true, true)`).
+- **GitHub Actions CI (`.github/workflows/release.yml`)**: Pushing any `v*` tag runs `pnpm run typecheck`, `pnpm test`, pre-creates a single draft GitHub Release, builds & uploads NSIS + portable `.exe`, `.blockmap`, and `latest.yml`, then publishes atomically.
+
+### 4. Automated Test Coverage
+- **11 test files, 38/38 tests passing** (`pnpm.cmd test`), **0 TypeScript errors** (`pnpm.cmd run typecheck`):
+  - `database.test.ts` (6)
+  - `mcpServer.test.ts` (6)
+  - `processManager.test.ts` (6)
+  - `detector.test.ts` (5)
+  - `previewManager.test.ts` (3)
+  - `gitService.test.ts` (2)
+  - `securityAndAnsi.test.ts` (2)
+  - `antigravityDiscovery.test.ts` (2)
+  - `manifestSync.test.ts` (2)
+  - `agentBridge.test.ts` (2)
+  - `updater.test.ts` (2)
+
+---
+
+## Release History & Past Updates
+
+### `v0.2.0` (2026-12-31)
+- **Matte Studio UI Refresh & Custom Icon**: Redesigned interface in Warm Obsidian + Amber Copper with floating 3-pane cards, right-hand `ProjectInspector` rail, docked Agent Prompt bar, fluid `--ease-out-expo` sliding pills & animations, and a new multi-resolution Warm Obsidian + Amber Copper app/tray icon (`scripts/generate-icons.mjs`).
+- **Opt-In Live Preview (`WebContentsView`)**: Added single-instance `Cover | Live` toggle on Overview with rounded `10px` native corners, Reload, Desktop / Mobile (`390px`), Snap Cover, scroll clamping, modal/palette/menu suspension, and Live Preview right-click context menu (including Inspect Element).
+- **Right-Click Context Menus**: Added Warm Obsidian project context menu on Sidebar & Home Shelf cards plus native text edit context menu.
+- **Startup, Low-Memory Tray & Window Reveal**: Added Start with Windows (`--hidden` in packaged builds), optional 60s Low-Memory Tray Mode, and reliable Windows window reveal on startup.
+- **Developer QoL & Agent Sync Visibility**: Added per-command `env` overrides, `.env` missing detection + 1-click Create from Example, 1-click **Send Error to Agent** from Logs, `agent_sync_events` activity log in Settings, and Amber Copper unread agent-sync indicators.
+- **Security & Test Hardening**: Enforced loopback `Host`/`Origin` (`403`), `413 Payload Too Large`, and media path/extension validation in `mcpServer.ts`; expanded test suite from 22 to 38 passing tests across 11 files; includes atomic draft GitHub Releases (`c60f3a1`).
+
+### `v0.1.3` — Commit `c651106` (2026-12-31)
+- **Fixed `sql.js` crash on quit & update restart**: Resolved uncaught `Error: out of memory` caused by `mainWindow.on('close')` calling `db.getSettings()` after `prepareForInstall()` had already closed `sql.js`.
+- Made `LaunchdeckDatabase.close()` idempotent, added `closed` guards across query/flush paths, cached settings in memory for safe shutdown access, short-circuited `close`/`window-all-closed` when `isQuitting` is true, and added a regression test in `database.test.ts`.
+- Cleaned up duplicate `.blockmap`-only GitHub Releases from `v0.1.0`–`v0.1.3`.
+
+### `v0.1.2` — Commit `9186272` (2026-12-31)
+- **Silent restart-to-update**: Enabled `autoUpdater.autoDownload = true` and `quitAndInstall(true, true)` so updates install silently without popping up the NSIS setup wizard and relaunch automatically.
+- **Background update listener**: Added 15-minute periodic update polling alongside the 5-second startup check.
+- **Live update UI**: Added `Updating X%` progress badge and **Restart to Update** button in `TopBar.tsx`, hydrated initial update state on boot (`updater:getStatus`), and added **Restart & Update to vX.Y.Z** to the Windows System Tray menu.
+
+### `v0.1.1` — Commit `5e0f54f` (2026-12-31)
+- **PLAY → RUN**: Renamed primary launch labels to **RUN** across detail view, cards, command palette, logs, and config.
+- **Local / URL target switch**: Added persisted `launchTarget` (`'local' | 'url'`) with an inline **Local | URL** switch next to **RUN** (and in Config), allowing deployed local projects to launch their live URL directly and removing the extra **Open Browser** button.
+- **Screenshot hygiene**: Added `hasCoverImage` / `hasHeroImage` to `launchdeck_list_projects` and automatic deletion of replaced cover/hero PNG files on disk.
+
+### `v0.1.0` — Commits `c983c67`, `cea66f7`, `1577d3c` (2026-12-31)
+- **Initial release**: Complete Electron + React + TypeScript + `sql.js` desktop launcher moved outside OneDrive to `C:\dev\launchdeck`.
+- Included hybrid folder discovery, multi-command process manager with ANSI log viewer & `EADDRINUSE` port conflict handling, Windows system tray, Git & playtime tracking, procedural + live screenshot artwork, Markdown prompt vault, Antigravity workspace auto-discovery, `.launchdeck.json` manifest sync, 4-mode agent prompt dispatch, user field locks, local Bearer-authenticated MCP server, `electron-updater` auto-update foundation, and GitHub Actions Windows NSIS/portable release workflow.
+- Fixed CI path portability in `antigravityDiscovery.test.ts` (`process.cwd()`) and added `*.tsbuildinfo` to `.gitignore`.

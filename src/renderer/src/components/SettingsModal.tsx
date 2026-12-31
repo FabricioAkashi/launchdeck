@@ -13,8 +13,9 @@ import {
   Upload,
   X
 } from 'lucide-react';
-import type { AgentDispatchMode, Project } from '@shared/types';
+import type { AgentDispatchMode, AgentSyncEvent, Project } from '@shared/types';
 import { useLauncherStore } from '../store/useLauncherStore';
+import { formatRelativeDate } from '../utils/format';
 
 export const SettingsModal: React.FC = () => {
   const {
@@ -35,6 +36,7 @@ export const SettingsModal: React.FC = () => {
   } = useLauncherStore();
 
   const [hiddenProjects, setHiddenProjects] = useState<Project[]>([]);
+  const [syncEvents, setSyncEvents] = useState<AgentSyncEvent[]>([]);
   const [toolDrafts, setToolDrafts] = useState<Record<string, string>>({});
   const [customName, setCustomName] = useState('');
   const [customPath, setCustomPath] = useState('');
@@ -49,8 +51,12 @@ export const SettingsModal: React.FC = () => {
   useEffect(() => {
     if (!settingsModalOpen) return;
     void (async () => {
-      const all = await window.launchdeck.listProjects(true);
+      const [all, events] = await Promise.all([
+        window.launchdeck.listProjects(true),
+        window.launchdeck.listAgentSyncEvents(50)
+      ]);
       setHiddenProjects(all.filter((p) => p.hidden));
+      setSyncEvents(events);
       const initial: Record<string, string> = {};
       for (const t of externalTools) {
         if (!t.isCustom) initial[t.id] = settings.toolOverrides[t.id] ?? t.commandOrPath;
@@ -94,6 +100,33 @@ export const SettingsModal: React.FC = () => {
   const handleToggleTray = async (checked: boolean) => {
     await window.launchdeck.updateSettings({ minimizeToTray: checked });
     await refreshToolsAndSettings();
+  };
+
+  const handleToggleLaunchAtLogin = async (checked: boolean) => {
+    await window.launchdeck.setLaunchAtLogin(checked);
+    await refreshToolsAndSettings();
+    pushToast(
+      checked
+        ? 'Launchdeck will start minimized to the tray with Windows.'
+        : 'Disabled start with Windows.',
+      'info'
+    );
+  };
+
+  const handleToggleLowMemoryTray = async (checked: boolean) => {
+    await window.launchdeck.updateSettings({ lowMemoryTrayMode: checked });
+    await refreshToolsAndSettings();
+    pushToast(
+      checked
+        ? 'Low-Memory Tray Mode enabled (renderer unloads after 60s hidden).'
+        : 'Low-Memory Tray Mode disabled.',
+      'info'
+    );
+  };
+
+  const handleRefreshSyncEvents = async () => {
+    const events = await window.launchdeck.listAgentSyncEvents(50);
+    setSyncEvents(events);
   };
 
   const handleToggleAutoDiscoverAgy = async (checked: boolean) => {
@@ -237,7 +270,7 @@ export const SettingsModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+      className="ld-enter-backdrop fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="settings-title"
@@ -245,16 +278,16 @@ export const SettingsModal: React.FC = () => {
         if (e.target === e.currentTarget) setSettingsModalOpen(false);
       }}
     >
-      <div className="w-full max-w-2xl max-h-[85vh] rounded-xl bg-[#10141B] border border-[#242E3F] shadow-2xl flex flex-col overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#242E3F] flex items-center justify-between shrink-0">
-          <h2 id="settings-title" className="text-base font-semibold text-slate-100">
+      <div className="ld-enter-modal w-full max-w-2xl max-h-[85vh] rounded-[16px] bg-[#19191D] border border-white/[0.06] shadow-2xl flex flex-col overflow-hidden">
+        <div className="px-5 py-4 border-b border-white/[0.055] flex items-center justify-between shrink-0">
+          <h2 id="settings-title" className="text-base font-semibold text-[#EAECEF]">
             Launchdeck Settings
           </h2>
           <button
             type="button"
             onClick={() => setSettingsModalOpen(false)}
             aria-label="Close settings"
-            className="text-slate-400 hover:text-slate-100 p-1 rounded hover:bg-[#1C2431]"
+            className="text-[#9297A3] hover:text-[#EAECEF] p-1 rounded-[8px] hover:bg-[#25252C]"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -263,18 +296,18 @@ export const SettingsModal: React.FC = () => {
         <div className="p-5 space-y-6 overflow-y-auto">
           {/* Watched Root Folders */}
           <section className="space-y-3">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">Watched Project Folders</h3>
-                <p className="text-xs text-slate-500">
-                  Launchdeck watches these root directories to auto-discover new AI projects.
+                <h3 className="text-sm font-semibold text-[#EAECEF]">Watched Project Folders</h3>
+                <p className="text-xs text-[#646975]">
+                  Auto-discover new AI projects inside these root directories.
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
                   onClick={() => void rescanFolders()}
-                  className="h-8 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5"
+                  className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                   Rescan
@@ -282,7 +315,7 @@ export const SettingsModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleAddWatched()}
-                  className="h-8 px-3 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-semibold text-xs flex items-center gap-1.5"
+                  className="h-8 px-3 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5"
                 >
                   <FolderPlus className="w-3.5 h-3.5" aria-hidden="true" />
                   Add Folder
@@ -291,7 +324,7 @@ export const SettingsModal: React.FC = () => {
             </div>
 
             {watchedFolders.length === 0 ? (
-              <div className="rounded-md bg-[#0B0E13] border border-[#242E3F] p-4 text-xs text-slate-500">
+              <div className="rounded-[10px] bg-[#202026] p-4 text-xs text-[#646975]">
                 No watched folders configured yet.
               </div>
             ) : (
@@ -299,14 +332,14 @@ export const SettingsModal: React.FC = () => {
                 {watchedFolders.map((wf) => (
                   <li
                     key={wf.id}
-                    className="rounded-md bg-[#0B0E13] border border-[#242E3F] px-3 py-2 flex items-center justify-between gap-2"
+                    className="rounded-[10px] bg-[#202026] px-3 py-2 flex items-center justify-between gap-2"
                   >
-                    <span className="font-mono text-xs text-slate-200 truncate">{wf.path}</span>
+                    <span className="font-mono text-xs text-[#EAECEF] truncate">{wf.path}</span>
                     <button
                       type="button"
                       onClick={() => void handleRemoveWatched(wf.id)}
                       aria-label={`Remove ${wf.path}`}
-                      className="text-slate-500 hover:text-red-400 p-1"
+                      className="text-[#646975] hover:text-[#E05252] p-1"
                     >
                       <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
@@ -317,20 +350,20 @@ export const SettingsModal: React.FC = () => {
           </section>
 
           {/* Agent & MCP Integration */}
-          <section className="pt-4 border-t border-[#242E3F] space-y-3">
+          <section className="pt-4 border-t border-white/[0.055] space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">Agent & MCP Integration</h3>
-                <p className="text-xs text-slate-500">
-                  Sync Antigravity workspaces, dispatch prompts, and expose a localhost-only MCP server for agents.
+                <h3 className="text-sm font-semibold text-[#EAECEF]">Agent & MCP Integration</h3>
+                <p className="text-xs text-[#646975]">
+                  Sync Antigravity workspaces, dispatch prompts, and run a localhost-only MCP server.
                 </p>
               </div>
               {mcpStatus && (
                 <span
-                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono border ${
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-mono ${
                     mcpStatus.running
-                      ? 'bg-emerald-950/70 text-emerald-300 border-emerald-700/60'
-                      : 'bg-[#0B0E13] text-slate-400 border-[#242E3F]'
+                      ? 'bg-[#192C25] text-[#3FB984]'
+                      : 'bg-[#25252C] text-[#9297A3]'
                   }`}
                 >
                   <Radio className="w-3 h-3" aria-hidden="true" />
@@ -339,18 +372,17 @@ export const SettingsModal: React.FC = () => {
               )}
             </div>
 
-            {/* Antigravity Workspace Auto-Discovery */}
-            <div className="rounded-md bg-[#0B0E13] border border-[#242E3F] px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
-              <label className="flex items-center gap-2.5 text-xs text-slate-200 flex-1 min-w-[200px]">
+            <div className="rounded-[12px] bg-[#202026] px-3.5 py-3 flex flex-wrap items-center justify-between gap-3">
+              <label className="flex items-center gap-2.5 text-xs text-[#EAECEF] flex-1 min-w-[200px]">
                 <input
                   type="checkbox"
                   checked={settings.autoDiscoverAntigravity}
                   onChange={(e) => void handleToggleAutoDiscoverAgy(e.target.checked)}
-                  className="w-4 h-4 accent-emerald-500"
+                  className="w-4 h-4 accent-[#E07A38]"
                 />
                 <span>
                   <span className="font-medium block">Auto-discover Antigravity workspaces</span>
-                  <span className="text-[11px] text-slate-500">
+                  <span className="text-[11px] text-[#646975]">
                     Imports recent Antigravity project folders on startup and Rescan.
                   </span>
                 </span>
@@ -360,45 +392,51 @@ export const SettingsModal: React.FC = () => {
                 type="button"
                 disabled={importingAgy}
                 onClick={() => void handleImportAntigravityNow()}
-                className="h-8 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-100 disabled:opacity-50"
+                className="h-8 px-3 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] disabled:opacity-50"
               >
                 {importingAgy ? 'Scanning...' : 'Import Now'}
               </button>
             </div>
 
-            {/* Default Send-to-Agent Mode */}
-            <div className="rounded-md bg-[#0B0E13] border border-[#242E3F] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="default-dispatch-mode" className="text-xs text-slate-200 font-medium">
+            <div className="rounded-[12px] bg-[#202026] px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="default-dispatch-mode" className="text-xs text-[#EAECEF] font-medium">
                 Default "Send to Agent" Mode
               </label>
               <select
                 id="default-dispatch-mode"
                 value={settings.defaultDispatchMode}
                 onChange={(e) => void handleDefaultDispatchChange(e.target.value as AgentDispatchMode)}
-                className="h-8 px-2.5 rounded bg-[#161C26] border border-[#242E3F] text-xs text-slate-100 outline-none focus:border-emerald-500"
+                className="h-8 px-2.5 rounded-[9px] bg-[#25252C] text-xs text-[#EAECEF]"
               >
-                <option value="clipboard_focus">Copy & Focus Antigravity</option>
-                <option value="mcp_queue">Queue for MCP Pickup</option>
-                <option value="cli_terminal">Open Terminal (agy)</option>
-                <option value="cli_headless">Run Headless (agy -p)</option>
+                <option value="clipboard_focus" className="bg-[#19191D]">
+                  Copy & Focus Antigravity
+                </option>
+                <option value="mcp_queue" className="bg-[#19191D]">
+                  Queue for MCP Pickup
+                </option>
+                <option value="cli_terminal" className="bg-[#19191D]">
+                  Open Terminal (agy)
+                </option>
+                <option value="cli_headless" className="bg-[#19191D]">
+                  Run Headless (agy -p)
+                </option>
               </select>
             </div>
 
-            {/* Local MCP Server Controls */}
-            <div className="rounded-md bg-[#0B0E13] border border-[#242E3F] p-3.5 space-y-3">
+            <div className="rounded-[12px] bg-[#202026] p-3.5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <label className="flex items-center gap-2.5 text-xs text-slate-200">
+                <label className="flex items-center gap-2.5 text-xs text-[#EAECEF]">
                   <input
                     type="checkbox"
                     checked={settings.mcpConfig.enabled}
                     onChange={(e) => void handleToggleMcp(e.target.checked)}
-                    className="w-4 h-4 accent-emerald-500"
+                    className="w-4 h-4 accent-[#E07A38]"
                   />
                   <span className="font-medium">Enable Local MCP Server (127.0.0.1)</span>
                 </label>
 
                 <div className="flex items-center gap-1.5">
-                  <label htmlFor="mcp-port-input" className="text-[11px] text-slate-400">
+                  <label htmlFor="mcp-port-input" className="text-[11px] text-[#9297A3]">
                     Port
                   </label>
                   <input
@@ -408,12 +446,12 @@ export const SettingsModal: React.FC = () => {
                     max={65535}
                     value={mcpPortDraft}
                     onChange={(e) => setMcpPortDraft(e.target.value)}
-                    className="w-24 h-7 px-2 rounded bg-[#161C26] border border-[#242E3F] font-mono text-xs text-slate-100 outline-none focus:border-emerald-500"
+                    className="w-24 h-7 px-2 rounded-[8px] bg-[#111113] font-mono text-xs text-[#EAECEF]"
                   />
                   <button
                     type="button"
                     onClick={() => void handleSaveMcpPort()}
-                    className="h-7 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200"
+                    className="h-7 px-2.5 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF]"
                   >
                     Apply
                   </button>
@@ -421,12 +459,12 @@ export const SettingsModal: React.FC = () => {
               </div>
 
               {mcpStatus?.lastError && (
-                <div className="text-xs text-red-400 font-mono">Error: {mcpStatus.lastError}</div>
+                <div className="text-xs text-[#E05252] font-mono">Error: {mcpStatus.lastError}</div>
               )}
 
               <div className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] text-slate-400">Bearer Token:</span>
-                <code className="flex-1 min-w-[160px] px-2 py-1 rounded bg-[#161C26] border border-[#242E3F] font-mono text-[11px] text-slate-300 truncate">
+                <span className="text-[11px] text-[#9297A3]">Bearer Token:</span>
+                <code className="flex-1 min-w-[160px] px-2.5 py-1 rounded-[8px] bg-[#111113] font-mono text-[11px] text-[#9297A3] truncate">
                   {revealToken
                     ? settings.mcpConfig.token
                     : `${settings.mcpConfig.token.slice(0, 8)}••••••••••••••••••••••••`}
@@ -435,7 +473,7 @@ export const SettingsModal: React.FC = () => {
                   type="button"
                   onClick={() => setRevealToken((v) => !v)}
                   aria-label={revealToken ? 'Hide token' : 'Reveal token'}
-                  className="h-7 px-2 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-slate-300"
+                  className="h-7 px-2 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF]"
                 >
                   {revealToken ? (
                     <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
@@ -446,7 +484,7 @@ export const SettingsModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleRegenerateMcpToken()}
-                  className="h-7 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1"
+                  className="h-7 px-2.5 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1"
                 >
                   <KeyRound className="w-3 h-3" aria-hidden="true" />
                   Regenerate
@@ -457,7 +495,7 @@ export const SettingsModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleCopyMcpSnippet('config')}
-                  className="h-8 px-3 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-xs text-emerald-300 font-medium flex items-center gap-1.5"
+                  className="h-8 px-3 rounded-[9px] bg-[#E07A38]/16 hover:bg-[#E07A38]/25 text-xs text-[#EA8949] font-medium flex items-center gap-1.5"
                 >
                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                   Copy MCP Config
@@ -465,57 +503,150 @@ export const SettingsModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => void handleCopyMcpSnippet('rules')}
-                  className="h-8 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5"
+                  className="h-8 px-3 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"
                 >
                   <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                   Copy Agent Rules
                 </button>
               </div>
             </div>
+
+            {/* Recent Sync Activity Log */}
+            <div className="rounded-[12px] bg-[#202026] p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-xs font-semibold text-[#EAECEF]">Recent Sync Activity</h4>
+                  <p className="text-[11px] text-[#646975]">
+                    Latest 50 automated updates from MCP, manifests, and Antigravity discovery.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleRefreshSyncEvents()}
+                  aria-label="Refresh sync activity"
+                  className="h-7 w-7 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+
+              {syncEvents.length === 0 ? (
+                <div className="rounded-[8px] bg-[#19191D] px-3 py-3 text-[11px] text-[#646975]">
+                  No automated sync events recorded yet.
+                </div>
+              ) : (
+                <ul className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
+                  {syncEvents.map((ev) => (
+                    <li
+                      key={ev.id}
+                      className="rounded-[8px] bg-[#19191D] px-3 py-2 text-[11px] flex items-start justify-between gap-3"
+                    >
+                      <div className="min-w-0 space-y-0.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="px-1.5 py-0.5 rounded bg-[#25252C] font-mono text-[10px] text-[#EA8949] uppercase">
+                            {ev.source === 'antigravity_discovery' ? 'Antigravity' : ev.source}
+                          </span>
+                          <span className="font-medium text-[#EAECEF] truncate">
+                            {ev.projectName}
+                          </span>
+                          <span className="font-mono text-[10px] text-[#9297A3]">{ev.action}</span>
+                        </div>
+                        {ev.changedFields.length > 0 && (
+                          <div className="text-[10.5px] text-[#9297A3] truncate">
+                            Updated: {ev.changedFields.join(', ')}
+                          </div>
+                        )}
+                        {ev.skippedLockedFields.length > 0 && (
+                          <div className="text-[10.5px] text-[#E5A93B] truncate">
+                            Locked (skipped): {ev.skippedLockedFields.join(', ')}
+                          </div>
+                        )}
+                      </div>
+                      <span className="font-mono text-[10px] text-[#646975] shrink-0">
+                        {formatRelativeDate(ev.createdAt)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           </section>
 
-          {/* System Tray & Window Behavior */}
-          <section className="pt-4 border-t border-[#242E3F] space-y-2.5">
-            <h3 className="text-sm font-semibold text-slate-100">Window & System Tray</h3>
-            <label className="flex items-center justify-between rounded-md bg-[#0B0E13] border border-[#242E3F] px-3.5 py-3">
+          {/* System Tray & Startup */}
+          <section className="pt-4 border-t border-white/[0.055] space-y-2.5">
+            <h3 className="text-sm font-semibold text-[#EAECEF]">Window & System Tray</h3>
+
+            <label className="flex items-center justify-between rounded-[12px] bg-[#202026] px-3.5 py-3">
               <div>
-                <div className="text-xs font-medium text-slate-200">
+                <div className="text-xs font-medium text-[#EAECEF]">
+                  Start Launchdeck minimized to tray with Windows
+                </div>
+                <div className="text-[11px] text-[#646975] mt-0.5">
+                  Boots the local MCP server and tray quietly on login (active in installed builds).
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.launchAtLogin}
+                onChange={(e) => void handleToggleLaunchAtLogin(e.target.checked)}
+                className="w-4 h-4 accent-[#E07A38] ml-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between rounded-[12px] bg-[#202026] px-3.5 py-3">
+              <div>
+                <div className="text-xs font-medium text-[#EAECEF]">
                   Minimize to Windows System Tray on Close
                 </div>
-                <div className="text-[11px] text-slate-500 mt-0.5">
-                  Keeps running dev servers alive when you close the window. Quit from the tray menu to stop all processes.
+                <div className="text-[11px] text-[#646975] mt-0.5">
+                  Keeps running dev servers alive when you close the window.
                 </div>
               </div>
               <input
                 type="checkbox"
                 checked={settings.minimizeToTray}
                 onChange={(e) => void handleToggleTray(e.target.checked)}
-                className="w-4 h-4 accent-emerald-500 ml-4"
+                className="w-4 h-4 accent-[#E07A38] ml-4"
+              />
+            </label>
+
+            <label className="flex items-center justify-between rounded-[12px] bg-[#202026] px-3.5 py-3">
+              <div>
+                <div className="text-xs font-medium text-[#EAECEF]">Low-Memory Tray Mode</div>
+                <div className="text-[11px] text-[#646975] mt-0.5">
+                  Unloads the hidden UI window after 60s in tray while keeping servers & MCP alive.
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                checked={settings.lowMemoryTrayMode}
+                onChange={(e) => void handleToggleLowMemoryTray(e.target.checked)}
+                className="w-4 h-4 accent-[#E07A38] ml-4"
               />
             </label>
           </section>
 
           {/* External AI IDEs & Tools */}
-          <section className="pt-4 border-t border-[#242E3F] space-y-3">
+          <section className="pt-4 border-t border-white/[0.055] space-y-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">AI IDEs & External Tools</h3>
-              <p className="text-xs text-slate-500">
-                Detected automatically from PATH and Windows install folders. Override or add custom tools below.
+              <h3 className="text-sm font-semibold text-[#EAECEF]">AI IDEs & External Tools</h3>
+              <p className="text-xs text-[#646975]">
+                Auto-detected from PATH and Windows install folders. Override or add custom tools below.
               </p>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-1.5">
               {externalTools
                 .filter((t) => !t.isCustom)
                 .map((tool) => (
                   <div
                     key={tool.id}
-                    className="rounded-md bg-[#0B0E13] border border-[#242E3F] p-2.5 flex flex-wrap items-center gap-2"
+                    className="rounded-[10px] bg-[#202026] p-2.5 flex flex-wrap items-center gap-2"
                   >
-                    <span className="w-28 text-xs font-medium text-slate-200 flex items-center gap-1.5">
+                    <span className="w-28 text-xs font-medium text-[#EAECEF] flex items-center gap-1.5">
                       <span
                         className={`w-1.5 h-1.5 rounded-full ${
-                          tool.detected ? 'bg-emerald-400' : 'bg-slate-600'
+                          tool.detected ? 'bg-[#3FB984]' : 'bg-[#646975]'
                         }`}
                       />
                       {tool.name}
@@ -528,12 +659,12 @@ export const SettingsModal: React.FC = () => {
                       }
                       placeholder="Executable path or CLI command"
                       aria-label={`${tool.name} path`}
-                      className="flex-1 min-w-[180px] h-8 px-2.5 rounded bg-[#161C26] border border-[#242E3F] font-mono text-[11px] text-slate-200 outline-none focus:border-emerald-500"
+                      className="flex-1 min-w-[180px] h-8 px-2.5 rounded-[8px] bg-[#111113] font-mono text-[11px] text-[#EAECEF] placeholder:text-[#646975]"
                     />
                     <button
                       type="button"
                       onClick={() => void handleSaveToolOverride(tool.id)}
-                      className="h-8 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200"
+                      className="h-8 px-2.5 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF]"
                     >
                       Save
                     </button>
@@ -543,11 +674,11 @@ export const SettingsModal: React.FC = () => {
               {settings.customTools.map((ct) => (
                 <div
                   key={ct.id}
-                  className="rounded-md bg-[#0B0E13] border border-[#242E3F] p-2.5 flex items-center justify-between gap-2"
+                  className="rounded-[10px] bg-[#202026] p-2.5 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
-                    <span className="text-xs font-medium text-slate-200">{ct.name}</span>
-                    <span className="ml-2 font-mono text-[11px] text-slate-500 truncate">
+                    <span className="text-xs font-medium text-[#EAECEF]">{ct.name}</span>
+                    <span className="ml-2 font-mono text-[11px] text-[#646975] truncate">
                       {ct.commandOrPath}
                     </span>
                   </div>
@@ -555,7 +686,7 @@ export const SettingsModal: React.FC = () => {
                     type="button"
                     onClick={() => void handleRemoveCustomTool(ct.id)}
                     aria-label={`Remove ${ct.name}`}
-                    className="text-slate-500 hover:text-red-400 p-1"
+                    className="text-[#646975] hover:text-[#E05252] p-1"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -569,18 +700,18 @@ export const SettingsModal: React.FC = () => {
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
                 placeholder="Custom tool name"
-                className="w-36 h-8 px-2.5 rounded bg-[#0B0E13] border border-[#242E3F] text-xs text-slate-200 outline-none focus:border-emerald-500"
+                className="w-36 h-8 px-2.5 rounded-[8px] bg-[#25252C] text-xs text-[#EAECEF] placeholder:text-[#646975]"
               />
               <input
                 type="text"
                 value={customPath}
                 onChange={(e) => setCustomPath(e.target.value)}
                 placeholder="Path to executable or command"
-                className="flex-1 min-w-[180px] h-8 px-2.5 rounded bg-[#0B0E13] border border-[#242E3F] font-mono text-xs text-slate-200 outline-none focus:border-emerald-500"
+                className="flex-1 min-w-[180px] h-8 px-2.5 rounded-[8px] bg-[#25252C] font-mono text-xs text-[#EAECEF] placeholder:text-[#646975]"
               />
               <button
                 type="submit"
-                className="h-8 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1"
+                className="h-8 px-3 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 Add Tool
@@ -588,22 +719,22 @@ export const SettingsModal: React.FC = () => {
             </form>
           </section>
 
-          {/* Hidden Discovered Projects */}
+          {/* Hidden Projects */}
           {hiddenProjects.length > 0 && (
-            <section className="pt-4 border-t border-[#242E3F] space-y-2.5">
-              <h3 className="text-sm font-semibold text-slate-100">
+            <section className="pt-4 border-t border-white/[0.055] space-y-2.5">
+              <h3 className="text-sm font-semibold text-[#EAECEF]">
                 Hidden Projects ({hiddenProjects.length})
               </h3>
               <ul className="space-y-1.5">
                 {hiddenProjects.map((hp) => (
                   <li
                     key={hp.id}
-                    className="rounded-md bg-[#0B0E13] border border-[#242E3F] px-3 py-2 flex items-center justify-between gap-2"
+                    className="rounded-[10px] bg-[#202026] px-3 py-2 flex items-center justify-between gap-2"
                   >
                     <div className="min-w-0">
-                      <div className="text-xs font-medium text-slate-200 truncate">{hp.name}</div>
+                      <div className="text-xs font-medium text-[#EAECEF] truncate">{hp.name}</div>
                       {hp.rootPath && (
-                        <div className="font-mono text-[11px] text-slate-500 truncate">
+                        <div className="font-mono text-[11px] text-[#646975] truncate">
                           {hp.rootPath}
                         </div>
                       )}
@@ -611,7 +742,7 @@ export const SettingsModal: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void handleRestoreHidden(hp)}
-                      className="h-7 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-emerald-300 flex items-center gap-1"
+                      className="h-7 px-2.5 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#3FB984] flex items-center gap-1"
                     >
                       <Eye className="w-3 h-3" aria-hidden="true" />
                       Restore
@@ -623,47 +754,47 @@ export const SettingsModal: React.FC = () => {
           )}
 
           {/* Backup & Restore */}
-          <section className="pt-4 border-t border-[#242E3F] space-y-2.5">
+          <section className="pt-4 border-t border-white/[0.055] space-y-2.5">
             <div>
-              <h3 className="text-sm font-semibold text-slate-100">Backup & Restore</h3>
-              <p className="text-xs text-slate-500">
-                All Launchdeck data lives safely in %APPDATA%\Launchdeck without touching your project Git repos.
+              <h3 className="text-sm font-semibold text-[#EAECEF]">Backup & Restore</h3>
+              <p className="text-xs text-[#646975]">
+                Stored in %APPDATA%\Launchdeck without touching your project Git repos.
               </p>
             </div>
-            <div className="flex flex-wrap gap-2.5">
+            <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => void handleExport()}
-                className="h-9 px-3.5 rounded-md bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-100 flex items-center gap-2"
+                className="h-9 px-3.5 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-2"
               >
-                <Download className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                <Download className="w-3.5 h-3.5 text-[#E07A38]" aria-hidden="true" />
                 Export JSON Backup
               </button>
               <button
                 type="button"
                 onClick={() => void handleImport()}
-                className="h-9 px-3.5 rounded-md bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-100 flex items-center gap-2"
+                className="h-9 px-3.5 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-2"
               >
-                <Upload className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
+                <Upload className="w-3.5 h-3.5 text-[#9297A3]" aria-hidden="true" />
                 Import & Restore Backup
               </button>
             </div>
           </section>
 
           {/* About & Updates */}
-          <section className="pt-4 border-t border-[#242E3F] space-y-3">
+          <section className="pt-4 border-t border-white/[0.055] space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-semibold text-slate-100">About & Updates</h3>
-                <p className="text-xs text-slate-500">
-                  Launchdeck <span className="font-mono text-slate-300">v{appVersion}</span> · Automatically listens for new releases every 15 min, downloads in the background, and updates silently on restart.
+                <h3 className="text-sm font-semibold text-[#EAECEF]">About & Updates</h3>
+                <p className="text-xs text-[#646975]">
+                  Launchdeck <span className="font-mono text-[#EAECEF]">v{appVersion}</span> · Automatically checks every 15 min, downloads quietly, and updates silently on restart.
                 </p>
               </div>
               <button
                 type="button"
                 disabled={updateStatus.state === 'checking' || updateStatus.state === 'downloading'}
                 onClick={() => void handleCheckUpdates()}
-                className="h-8 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-100 flex items-center gap-1.5 disabled:opacity-50"
+                className="h-8 px-3 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5 disabled:opacity-50"
               >
                 <RefreshCw
                   className={`w-3.5 h-3.5 ${updateStatus.state === 'checking' ? 'animate-spin' : ''}`}
@@ -673,32 +804,32 @@ export const SettingsModal: React.FC = () => {
               </button>
             </div>
 
-            <div className="rounded-md bg-[#0B0E13] border border-[#242E3F] px-3.5 py-3 space-y-2.5 text-xs">
+            <div className="rounded-[12px] bg-[#202026] px-3.5 py-3 space-y-2.5 text-xs">
               {updateStatus.state === 'idle' && (
-                <span className="text-slate-400">Ready to check GitHub Releases for new versions.</span>
+                <span className="text-[#9297A3]">Ready to check GitHub Releases for new versions.</span>
               )}
               {updateStatus.state === 'dev-mode' && (
-                <span className="text-slate-400">
+                <span className="text-[#9297A3]">
                   Running in development mode. Auto-updates are active in packaged NSIS builds.
                 </span>
               )}
               {updateStatus.state === 'checking' && (
-                <span className="text-slate-300">Checking GitHub Releases for updates...</span>
+                <span className="text-[#EAECEF]">Checking GitHub Releases for updates...</span>
               )}
               {updateStatus.state === 'not-available' && (
-                <span className="text-emerald-300">
+                <span className="text-[#3FB984]">
                   You are up to date (v{updateStatus.version}).
                 </span>
               )}
               {updateStatus.state === 'available' && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-emerald-300 font-medium">
+                  <span className="text-[#EA8949] font-medium">
                     Update v{updateStatus.version} found — downloading automatically...
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleDownloadUpdate()}
-                    className="h-8 px-3 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-semibold text-xs flex items-center gap-1.5"
+                    className="h-8 px-3 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5"
                   >
                     <Download className="w-3.5 h-3.5" aria-hidden="true" />
                     Download Now
@@ -707,13 +838,13 @@ export const SettingsModal: React.FC = () => {
               )}
               {updateStatus.state === 'downloading' && (
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-slate-300 font-mono text-[11px]">
+                  <div className="flex items-center justify-between text-[#EAECEF] font-mono text-[11px]">
                     <span>Downloading update...</span>
                     <span>{updateStatus.percent}%</span>
                   </div>
-                  <div className="w-full h-2 rounded bg-[#161C26] overflow-hidden">
+                  <div className="w-full h-2 rounded-full bg-[#111113] overflow-hidden">
                     <div
-                      className="h-full bg-emerald-500 transition-all duration-150"
+                      className="h-full bg-[#E07A38] transition-all duration-150"
                       style={{ width: `${Math.min(100, Math.max(0, updateStatus.percent))}%` }}
                     />
                   </div>
@@ -721,20 +852,20 @@ export const SettingsModal: React.FC = () => {
               )}
               {updateStatus.state === 'downloaded' && (
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-emerald-300 font-medium">
+                  <span className="text-[#3FB984] font-medium">
                     Launchdeck v{updateStatus.version} is ready to install.
                   </span>
                   <button
                     type="button"
                     onClick={() => void handleInstallUpdate()}
-                    className="h-8 px-3.5 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-semibold text-xs"
+                    className="h-8 px-3.5 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs"
                   >
                     Restart & Install Update
                   </button>
                 </div>
               )}
               {updateStatus.state === 'error' && (
-                <span className="text-red-400 font-mono break-all">
+                <span className="text-[#E05252] font-mono break-all">
                   Update check failed: {updateStatus.message}
                 </span>
               )}

@@ -31,6 +31,7 @@ export interface PlayCommand {
   command: string;
   cwd?: string;
   autoOpenUrl?: boolean;
+  env?: Record<string, string>;
 }
 
 export interface SecondaryAction {
@@ -68,8 +69,35 @@ export interface Project {
   lockedFields: LockableProjectField[];
   manifestHash: string | null;
   lastAgentSyncAt: string | null;
+  lastViewedAt: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AgentSyncEvent {
+  id: string;
+  projectId: string | null;
+  projectName: string;
+  source: 'mcp' | 'manifest' | 'antigravity_discovery';
+  action: string;
+  changedFields: string[];
+  skippedLockedFields: string[];
+  createdAt: string;
+}
+
+export interface PreviewBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface EnvStatusInfo {
+  hasExample: boolean;
+  hasEnv: boolean;
+  missingEnv: boolean;
+  exampleFile: string | null;
+  envFile: string | null;
 }
 
 export type CreateProjectInput = {
@@ -177,6 +205,8 @@ export interface McpServerStatus {
 
 export interface AppSettings {
   minimizeToTray: boolean;
+  launchAtLogin: boolean;
+  lowMemoryTrayMode: boolean;
   autoDiscoverAntigravity: boolean;
   defaultDispatchMode: AgentDispatchMode;
   mcpConfig: McpServerConfig;

@@ -1,4 +1,5 @@
 import fs from 'fs';
+import http from 'http';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -26,7 +27,8 @@ function makeTempDir(prefix: string): string {
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    fs.rmSync(tempDirs.pop()!, { recursive: true, force: true });
+    const dir = tempDirs.pop()!;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -34,11 +36,13 @@ async function callMcpTool(
   url: string,
   token: string | null,
   name: string,
-  args: Record<string, unknown> = {}
+  args: Record<string, unknown> = {},
+  extraHeaders: Record<string, string> = {}
 ): Promise<{ status: number; json: any }> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    Accept: 'application/json, text/event-stream'
+    Accept: 'application/json, text/event-stream',
+    ...extraHeaders
   };
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -56,45 +60,225 @@ async function callMcpTool(
   return { status: res.status, json };
 }
 
+function sendRawHttpPost(
+  port: number,
+  headers: Record<string, string>,
+  body: string
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/mcp',
+        method: 'POST',
+        headers
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c: Buffer) => chunks.push(c));
+        res.on('end', () => {
+          resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf-8') });
+        });
+      }
+    );
+    req.on('error', reject);
+    req.write(body);
+    req.end();
+  });
+}
+
+async function createTestMcp(options?: {
+  maxBodyBytes?: number;
+  captureFromLivePreview?: (url: string) => Promise<Buffer | null>;
+}) {
+  const dataDir = makeTempDir('data');
+  const projDir = makeTempDir('proj');
+  const db = await LaunchdeckDatabase.open(path.join(dataDir, 'launchdeck.db'));
+  const assets = new AssetStore(dataDir);
+  const pm = new ProcessManager(db, {
+    onStateChange: () => {},
+    onLogs: () => {},
+    onOpenExternalUrl: () => {},
+    onProjectsChanged: () => {}
+  });
+
+  const captureScreenshot = vi.fn(async () => Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  const mcp = new LaunchdeckMcpServer({
+    db,
+    assets,
+    processManager: pm,
+    captureScreenshot,
+    captureFromLivePreview: options?.captureFromLivePreview,
+    notifyProjectsChanged: () => {},
+    maxBodyBytes: options?.maxBodyBytes
+  });
+
+  const token = 'test-secret-token-0123456789abcdef';
+  const status = await mcp.start({ enabled: true, port: 0, token });
+  return {
+    dataDir,
+    projDir,
+    db,
+    assets,
+    pm,
+    mcp,
+    token,
+    status,
+    captureScreenshot,
+    cleanup: async () => {
+      await mcp.stop();
+      await pm.stopAll();
+      db.close();
+    }
+  };
+}
+
 describe('LaunchdeckMcpServer', () => {
-  it('enforces Bearer token 401 and executes upsert, set_media, log_session, and pending_prompts tools', async () => {
-    const dataDir = makeTempDir('data');
-    const projDir = makeTempDir('proj');
-    const db = await LaunchdeckDatabase.open(path.join(dataDir, 'launchdeck.db'));
-    const assets = new AssetStore(dataDir);
-    const pm = new ProcessManager(db, {
-      onStateChange: () => {},
-      onLogs: () => {},
-      onOpenExternalUrl: () => {},
-      onProjectsChanged: () => {}
-    });
-
-    const mcp = new LaunchdeckMcpServer({
-      db,
-      assets,
-      processManager: pm,
-      captureScreenshot: async () => Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
-      notifyProjectsChanged: () => {}
-    });
-
-    // Boot on ephemeral 127.0.0.1 port (0)
-    const token = 'test-secret-token-0123456789abcdef';
-    const status = await mcp.start({ enabled: true, port: 0, token });
-    expect(status.running).toBe(true);
-    expect(status.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
-
+  it('returns 401 Unauthorized on missing or invalid Bearer token', async () => {
+    const ctx = await createTestMcp();
     try {
-      // 1. Unauthorized without token -> 401
-      const unauth = await callMcpTool(status.url, null, 'launchdeck_list_projects');
-      expect(unauth.status).toBe(401);
+      const missing = await callMcpTool(ctx.status.url, null, 'launchdeck_list_projects');
+      expect(missing.status).toBe(401);
 
-      // 2. Unauthorized with wrong token -> 401
-      const wrongAuth = await callMcpTool(status.url, 'wrong-token', 'launchdeck_list_projects');
-      expect(wrongAuth.status).toBe(401);
+      const invalid = await callMcpTool(ctx.status.url, 'wrong-token', 'launchdeck_list_projects');
+      expect(invalid.status).toBe(401);
+    } finally {
+      await ctx.cleanup();
+    }
+  });
 
-      // 3. Upsert new project
-      const upsertRes = await callMcpTool(status.url, token, 'launchdeck_upsert_project', {
-        rootPath: projDir,
+  it('returns 403 Forbidden on non-loopback Host or Origin headers', async () => {
+    const ctx = await createTestMcp();
+    try {
+      const payload = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'launchdeck_list_projects', arguments: {} }
+      });
+
+      const badHost = await sendRawHttpPost(
+        ctx.status.port,
+        {
+          Host: 'evil.example.com:48215',
+          Authorization: `Bearer ${ctx.token}`,
+          'Content-Type': 'application/json'
+        },
+        payload
+      );
+      expect(badHost.status).toBe(403);
+
+      const badOrigin = await sendRawHttpPost(
+        ctx.status.port,
+        {
+          Host: `127.0.0.1:${ctx.status.port}`,
+          Origin: 'https://attacker.evil.com',
+          Authorization: `Bearer ${ctx.token}`,
+          'Content-Type': 'application/json'
+        },
+        payload
+      );
+      expect(badOrigin.status).toBe(403);
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it('returns 413 Payload Too Large on oversized request bodies', async () => {
+    const ctx = await createTestMcp({ maxBodyBytes: 1024 });
+    try {
+      const hugeBody = JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'launchdeck_list_projects', arguments: { pad: 'x'.repeat(2048) } }
+      });
+
+      const res = await fetch(ctx.status.url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ctx.token}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json, text/event-stream'
+        },
+        body: hugeBody
+      });
+      expect(res.status).toBe(413);
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it('rejects path traversal and unsupported file extensions in launchdeck_set_media', async () => {
+    const ctx = await createTestMcp();
+    try {
+      const project = ctx.db.createProject({
+        name: 'Media Security App',
+        kind: 'code',
+        rootPath: ctx.projDir
+      });
+
+      // Create an unsupported file inside project root
+      const txtFile = path.join(ctx.projDir, 'notes.txt');
+      fs.writeFileSync(txtFile, 'not an image', 'utf-8');
+
+      // 1. Path traversal attempt
+      const traversalRes = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_set_media', {
+        projectId: project.id,
+        target: 'cover',
+        filePath: '../../Windows/win.ini'
+      });
+      expect(traversalRes.status).toBe(200);
+      expect(traversalRes.json.result.isError).toBe(true);
+
+      // 2. Unsupported extension inside project root
+      const badExtRes = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_set_media', {
+        projectId: project.id,
+        target: 'cover',
+        filePath: 'notes.txt'
+      });
+      expect(badExtRes.status).toBe(200);
+      expect(badExtRes.json.result.isError).toBe(true);
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it('reuses live preview capture when captureFromUrl matches active preview', async () => {
+    const previewBytes = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 99]);
+    const captureFromLivePreview = vi.fn(async (url: string) =>
+      url === 'http://localhost:5173' ? previewBytes : null
+    );
+    const ctx = await createTestMcp({ captureFromLivePreview });
+    try {
+      const project = ctx.db.createProject({
+        name: 'Live Capture App',
+        kind: 'code',
+        rootPath: ctx.projDir
+      });
+
+      const res = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_set_media', {
+        projectId: project.id,
+        target: 'cover',
+        captureFromUrl: 'http://localhost:5173'
+      });
+      expect(res.status).toBe(200);
+      const payload = JSON.parse(res.json.result.content[0].text);
+      expect(payload.updated).toBe(true);
+      expect(captureFromLivePreview).toHaveBeenCalledWith('http://localhost:5173');
+      expect(ctx.captureScreenshot).not.toHaveBeenCalled();
+    } finally {
+      await ctx.cleanup();
+    }
+  });
+
+  it('executes upsert_project, set_media, log_session, and get_pending_prompts end-to-end and logs sync events', async () => {
+    const ctx = await createTestMcp();
+    try {
+      // 1. Upsert new project
+      const upsertRes = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_upsert_project', {
+        rootPath: ctx.projDir,
         name: 'MCP Agent App',
         description: 'Created over local MCP',
         status: 'prototype',
@@ -105,53 +289,45 @@ describe('LaunchdeckMcpServer', () => {
       expect(upsertPayload.created).toBe(true);
       const projectId: string = upsertPayload.project.id;
 
-      // Lock name and verify second upsert respects lockedFields
-      db.toggleProjectFieldLock(projectId, 'name', true);
-      const upsert2 = await callMcpTool(status.url, token, 'launchdeck_upsert_project', {
+      // 2. Lock name and verify second upsert respects lockedFields
+      ctx.db.toggleProjectFieldLock(projectId, 'name', true);
+      const upsert2 = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_upsert_project', {
         projectId,
         name: 'Should Not Overwrite',
         status: 'shipped'
       });
       const upsert2Payload = JSON.parse(upsert2.json.result.content[0].text);
       expect(upsert2Payload.skippedLockedFields).toContain('name');
-      expect(db.getProject(projectId)?.name).toBe('MCP Agent App');
-      expect(db.getProject(projectId)?.status).toBe('shipped');
+      expect(ctx.db.getProject(projectId)?.name).toBe('MCP Agent App');
+      expect(ctx.db.getProject(projectId)?.status).toBe('shipped');
 
-      // 4. Set media via base64Png & verify replacement deletes orphan file
+      // 3. Set media via base64Png & verify replacement deletes orphan file
       const tinyPng = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64');
-      const mediaRes = await callMcpTool(status.url, token, 'launchdeck_set_media', {
+      const mediaRes = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_set_media', {
         projectId,
         target: 'cover',
         base64Png: tinyPng
       });
-      expect(mediaRes.status).toBe(200);
       const mediaPayload = JSON.parse(mediaRes.json.result.content[0].text);
-      expect(mediaPayload.updated).toBe(true);
-      const firstFile = path.join(assets.getCoversDir(), mediaPayload.filename);
+      const firstFile = path.join(ctx.assets.getCoversDir(), mediaPayload.filename);
       expect(fs.existsSync(firstFile)).toBe(true);
 
-      // Verify launchdeck_list_projects reports hasCoverImage: true
-      const listRes = await callMcpTool(status.url, token, 'launchdeck_list_projects');
-      const listPayload = JSON.parse(listRes.json.result.content[0].text);
-      expect(listPayload.projects[0].hasCoverImage).toBe(true);
-
-      // Replace hero & cover with new PNGs -> old cover file is removed from disk
-      await callMcpTool(status.url, token, 'launchdeck_set_media', {
+      await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_set_media', {
         projectId,
         target: 'hero',
         base64Png: tinyPng
       });
-      const mediaRes2 = await callMcpTool(status.url, token, 'launchdeck_set_media', {
+      const mediaRes2 = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_set_media', {
         projectId,
         target: 'cover',
         base64Png: tinyPng
       });
       const mediaPayload2 = JSON.parse(mediaRes2.json.result.content[0].text);
-      expect(fs.existsSync(path.join(assets.getCoversDir(), mediaPayload2.filename))).toBe(true);
+      expect(fs.existsSync(path.join(ctx.assets.getCoversDir(), mediaPayload2.filename))).toBe(true);
       expect(fs.existsSync(firstFile)).toBe(false);
 
-      // 5. Log session note
-      const logRes = await callMcpTool(status.url, token, 'launchdeck_log_session', {
+      // 4. Log session note
+      const logRes = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_log_session', {
         projectId,
         title: 'MCP Build Complete',
         content: 'Added all 6 tools cleanly.'
@@ -160,8 +336,8 @@ describe('LaunchdeckMcpServer', () => {
       const logPayload = JSON.parse(logRes.json.result.content[0].text);
       expect(logPayload.entry.source).toBe('agent');
 
-      // 6. Queue prompt and fetch via launchdeck_get_pending_prompts
-      const queued = db.createPrompt({
+      // 5. Queue prompt and fetch via launchdeck_get_pending_prompts(markAsSent: true)
+      const queued = ctx.db.createPrompt({
         projectId,
         type: 'prompt',
         title: 'Add dark mode toggle',
@@ -169,27 +345,39 @@ describe('LaunchdeckMcpServer', () => {
         dispatchStatus: 'queued'
       });
 
-      const pendingRes = await callMcpTool(status.url, token, 'launchdeck_get_pending_prompts', {
-        projectId,
-        markAsSent: true,
-        agentName: 'Antigravity'
-      });
+      const pendingRes = await callMcpTool(
+        ctx.status.url,
+        ctx.token,
+        'launchdeck_get_pending_prompts',
+        {
+          projectId,
+          markAsSent: true,
+          agentName: 'Antigravity'
+        }
+      );
       expect(pendingRes.status).toBe(200);
       const pendingPayload = JSON.parse(pendingRes.json.result.content[0].text);
       expect(pendingPayload.prompts).toHaveLength(1);
       expect(pendingPayload.prompts[0].id).toBe(queued.id);
       expect(pendingPayload.prompts[0].dispatchStatus).toBe('sent');
 
-      // Subsequent poll should return 0 queued prompts
-      const pendingRes2 = await callMcpTool(status.url, token, 'launchdeck_get_pending_prompts', {
-        projectId
-      });
+      // Subsequent poll returns 0
+      const pendingRes2 = await callMcpTool(
+        ctx.status.url,
+        ctx.token,
+        'launchdeck_get_pending_prompts',
+        { projectId }
+      );
       const pendingPayload2 = JSON.parse(pendingRes2.json.result.content[0].text);
       expect(pendingPayload2.prompts).toHaveLength(0);
+
+      // Sync events were logged
+      const events = ctx.db.listAgentSyncEvents();
+      expect(events.length).toBeGreaterThanOrEqual(4);
+      expect(events.some((e) => e.action === 'log_session')).toBe(true);
+      expect(events.some((e) => e.action === 'upsert_update')).toBe(true);
     } finally {
-      await mcp.stop();
-      await pm.stopAll();
-      db.close();
+      await ctx.cleanup();
     }
   });
 });

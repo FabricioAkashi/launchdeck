@@ -3,6 +3,7 @@ import path from 'path';
 import crypto from 'crypto';
 import {
   type DetectedProjectConfig,
+  type EnvStatusInfo,
   type PlayCommand,
   type ProjectKind,
   type SecondaryAction,
@@ -436,4 +437,66 @@ export function detectProjectInFolder(folderPath: string): DetectedProjectConfig
     repoSpecFiles,
     accentColor: pickDeterministicAccent(name)
   };
+}
+
+const ENV_EXAMPLE_CANDIDATES = ['.env.example', '.env.sample', '.env.local.example'];
+const ENV_ACTUAL_CANDIDATES = ['.env', '.env.local'];
+
+export function checkEnvStatusForFolder(rootPath: string | null): EnvStatusInfo {
+  if (!rootPath || !fs.existsSync(rootPath)) {
+    return {
+      hasExample: false,
+      hasEnv: false,
+      missingEnv: false,
+      exampleFile: null,
+      envFile: null
+    };
+  }
+
+  let exampleFile: string | null = null;
+  for (const candidate of ENV_EXAMPLE_CANDIDATES) {
+    const full = path.join(rootPath, candidate);
+    if (fs.existsSync(full)) {
+      exampleFile = candidate;
+      break;
+    }
+  }
+
+  let envFile: string | null = null;
+  for (const candidate of ENV_ACTUAL_CANDIDATES) {
+    const full = path.join(rootPath, candidate);
+    if (fs.existsSync(full)) {
+      envFile = candidate;
+      break;
+    }
+  }
+
+  const hasExample = Boolean(exampleFile);
+  const hasEnv = Boolean(envFile);
+  return {
+    hasExample,
+    hasEnv,
+    missingEnv: hasExample && !hasEnv,
+    exampleFile,
+    envFile
+  };
+}
+
+export function createEnvFromExampleForFolder(
+  rootPath: string | null
+): { created: boolean; envPath: string | null } {
+  if (!rootPath || !fs.existsSync(rootPath)) {
+    return { created: false, envPath: null };
+  }
+  const status = checkEnvStatusForFolder(rootPath);
+  if (!status.exampleFile) {
+    return { created: false, envPath: null };
+  }
+  const targetPath = path.join(rootPath, '.env');
+  if (fs.existsSync(targetPath)) {
+    return { created: false, envPath: targetPath };
+  }
+  const sourcePath = path.join(rootPath, status.exampleFile);
+  fs.copyFileSync(sourcePath, targetPath);
+  return { created: true, envPath: targetPath };
 }

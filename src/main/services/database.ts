@@ -5,6 +5,7 @@ import { createRequire } from 'module';
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
 import { z } from 'zod';
 import {
+  type AgentSyncEvent,
   type AppSettings,
   type BackupPayload,
   type Collection,
@@ -57,6 +58,8 @@ function generateMcpToken(): string {
 function createDefaultSettings(): AppSettings {
   return {
     minimizeToTray: true,
+    launchAtLogin: false,
+    lowMemoryTrayMode: false,
     autoDiscoverAntigravity: true,
     defaultDispatchMode: 'clipboard_focus',
     mcpConfig: {
@@ -78,6 +81,8 @@ const backupSchema = z.object({
   watchedFolders: z.array(z.any()),
   settings: z.object({
     minimizeToTray: z.boolean().optional(),
+    launchAtLogin: z.boolean().optional(),
+    lowMemoryTrayMode: z.boolean().optional(),
     autoDiscoverAntigravity: z.boolean().optional(),
     defaultDispatchMode: z
       .enum(['cli_terminal', 'cli_headless', 'clipboard_focus', 'mcp_queue'])
@@ -118,6 +123,7 @@ export class LaunchdeckDatabase {
   private dirty = false;
   private saveTimer: NodeJS.Timeout | null = null;
   private writing = false;
+  private writePromise: Promise<void> | null = null;
   private closed = false;
   private cachedSettings: AppSettings | null = null;
 
@@ -176,6 +182,7 @@ export class LaunchdeckDatabase {
         locked_fields TEXT NOT NULL DEFAULT '[]',
         manifest_hash TEXT,
         last_agent_sync_at TEXT,
+        last_viewed_at TEXT,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
       );
@@ -234,6 +241,20 @@ export class LaunchdeckDatabase {
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
       );
+
+      CREATE TABLE IF NOT EXISTS agent_sync_events (
+        id TEXT PRIMARY KEY,
+        project_id TEXT,
+        project_name TEXT NOT NULL,
+        source TEXT NOT NULL,
+        action TEXT NOT NULL,
+        changed_fields TEXT NOT NULL DEFAULT '[]',
+        skipped_locked_fields TEXT NOT NULL DEFAULT '[]',
+        created_at TEXT NOT NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_agent_sync_events_created_at
+        ON agent_sync_events(created_at DESC);
     `);
   }
 
@@ -255,7 +276,8 @@ export class LaunchdeckDatabase {
       { name: 'launch_target', ddl: "launch_target TEXT NOT NULL DEFAULT 'local'" },
       { name: 'locked_fields', ddl: "locked_fields TEXT NOT NULL DEFAULT '[]'" },
       { name: 'manifest_hash', ddl: 'manifest_hash TEXT' },
-      { name: 'last_agent_sync_at', ddl: 'last_agent_sync_at TEXT' }
+      { name: 'last_agent_sync_at', ddl: 'last_agent_sync_at TEXT' },
+      { name: 'last_viewed_at', ddl: 'last_viewed_at TEXT' }
     ]);
 
     ensureColumns('prompt_entries', [
@@ -300,6 +322,8 @@ export class LaunchdeckDatabase {
     const defaults = createDefaultSettings();
     return {
       minimizeToTray: parsed.minimizeToTray ?? defaults.minimizeToTray,
+      launchAtLogin: parsed.launchAtLogin ?? defaults.launchAtLogin,
+      lowMemoryTrayMode: parsed.lowMemoryTrayMode ?? defaults.lowMemoryTrayMode,
       autoDiscoverAntigravity: parsed.autoDiscoverAntigravity ?? defaults.autoDiscoverAntigravity,
       defaultDispatchMode: parsed.defaultDispatchMode ?? defaults.defaultDispatchMode,
       mcpConfig: {
@@ -328,20 +352,41 @@ export class LaunchdeckDatabase {
     }, 180);
   }
 
-  private async drainWriteQueue(): Promise<void> {
-    if (this.writing || !this.dirty || this.closed) return;
+  private drainWriteQueue(): Promise<void> {
+    if (this.writePromise) return this.writePromise;
+    if (!this.dirty || this.closed) return Promise.resolve();
     this.writing = true;
-    try {
-      while (this.dirty && !this.closed) {
-        this.dirty = false;
-        const data = Buffer.from(this.db.export());
-        const tmpPath = `${this.dbPath}.tmp`;
-        fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
-        await fs.promises.writeFile(tmpPath, data);
-        await fs.promises.rename(tmpPath, this.dbPath);
+    this.writePromise = (async () => {
+      try {
+        while (this.dirty && !this.closed) {
+          this.dirty = false;
+          const data = Buffer.from(this.db.export());
+          const tmpPath = `${this.dbPath}.tmp`;
+          fs.mkdirSync(path.dirname(this.dbPath), { recursive: true });
+          await fs.promises.writeFile(tmpPath, data);
+          if (!this.closed) {
+            await fs.promises.rename(tmpPath, this.dbPath);
+          }
+        }
+      } finally {
+        this.writing = false;
+        this.writePromise = null;
       }
-    } finally {
-      this.writing = false;
+    })();
+    return this.writePromise;
+  }
+
+  public async flushAsync(): Promise<void> {
+    if (this.closed) return;
+    if (this.saveTimer) {
+      clearTimeout(this.saveTimer);
+      this.saveTimer = null;
+    }
+    if (this.writePromise) {
+      await this.writePromise;
+    }
+    if (this.dirty && !this.closed) {
+      await this.drainWriteQueue();
     }
   }
 
@@ -417,6 +462,7 @@ export class LaunchdeckDatabase {
       lockedFields: parseJsonArray<LockableProjectField>(row.locked_fields),
       manifestHash: row.manifest_hash ? String(row.manifest_hash) : null,
       lastAgentSyncAt: row.last_agent_sync_at ? String(row.last_agent_sync_at) : null,
+      lastViewedAt: row.last_viewed_at ? String(row.last_viewed_at) : null,
       createdAt: String(row.created_at),
       updatedAt: String(row.updated_at)
     };
@@ -472,8 +518,8 @@ export class LaunchdeckDatabase {
         play_commands, secondary_actions, ai_tools, tech_stack, favorite, hidden,
         cover_image, hero_image, accent_color, total_play_seconds, launch_count,
         last_played_at, discovered_from, locked_fields, manifest_hash, last_agent_sync_at,
-        created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, NULL, NULL, ?, ?)`,
+        last_viewed_at, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, NULL, NULL, NULL, ?, ?)`,
       [
         id,
         input.name.trim(),
@@ -532,6 +578,7 @@ export class LaunchdeckDatabase {
         locked_fields = ?,
         manifest_hash = ?,
         last_agent_sync_at = ?,
+        last_viewed_at = ?,
         updated_at = ?
       WHERE id = ?`,
       [
@@ -556,6 +603,7 @@ export class LaunchdeckDatabase {
         JSON.stringify(input.lockedFields ?? existing.lockedFields),
         input.manifestHash !== undefined ? input.manifestHash : existing.manifestHash,
         input.lastAgentSyncAt !== undefined ? input.lastAgentSyncAt : existing.lastAgentSyncAt,
+        input.lastViewedAt !== undefined ? input.lastViewedAt : existing.lastViewedAt,
         now,
         id
       ]
@@ -614,6 +662,75 @@ export class LaunchdeckDatabase {
     if (locked) set.add(field);
     else set.delete(field);
     return this.updateProject(projectId, { lockedFields: Array.from(set) });
+  }
+
+  markProjectViewed(projectId: string): Project | null {
+    if (this.closed) return null;
+    const existing = this.getProject(projectId);
+    if (!existing) return null;
+    const now = new Date().toISOString();
+    this.db.run('UPDATE projects SET last_viewed_at = ? WHERE id = ?', [now, projectId]);
+    this.scheduleSave();
+    return this.getProject(projectId);
+  }
+
+  // ---- Agent Sync Activity ----
+
+  recordAgentSyncEvent(
+    event: Omit<AgentSyncEvent, 'id' | 'createdAt'> & { id?: string; createdAt?: string }
+  ): AgentSyncEvent {
+    const id = event.id ?? crypto.randomUUID();
+    const createdAt = event.createdAt ?? new Date().toISOString();
+    if (!this.closed) {
+      this.db.run(
+        `INSERT INTO agent_sync_events (
+          id, project_id, project_name, source, action, changed_fields, skipped_locked_fields, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          event.projectId ?? null,
+          event.projectName,
+          event.source,
+          event.action,
+          JSON.stringify(event.changedFields ?? []),
+          JSON.stringify(event.skippedLockedFields ?? []),
+          createdAt
+        ]
+      );
+      this.db.run(
+        `DELETE FROM agent_sync_events WHERE id NOT IN (
+          SELECT id FROM agent_sync_events ORDER BY created_at DESC, rowid DESC LIMIT 50
+        )`
+      );
+      this.scheduleSave();
+    }
+    return {
+      id,
+      projectId: event.projectId ?? null,
+      projectName: event.projectName,
+      source: event.source,
+      action: event.action,
+      changedFields: [...(event.changedFields ?? [])],
+      skippedLockedFields: [...(event.skippedLockedFields ?? [])],
+      createdAt
+    };
+  }
+
+  listAgentSyncEvents(limit = 50): AgentSyncEvent[] {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    return this.queryAll(
+      'SELECT * FROM agent_sync_events ORDER BY created_at DESC, rowid DESC LIMIT ?',
+      [safeLimit]
+    ).map((r) => ({
+      id: String(r.id),
+      projectId: r.project_id ? String(r.project_id) : null,
+      projectName: String(r.project_name),
+      source: String(r.source) as AgentSyncEvent['source'],
+      action: String(r.action),
+      changedFields: parseJsonArray<string>(r.changed_fields),
+      skippedLockedFields: parseJsonArray<string>(r.skipped_locked_fields),
+      createdAt: String(r.created_at)
+    }));
   }
 
   deleteProject(id: string): void {
@@ -946,8 +1063,8 @@ export class LaunchdeckDatabase {
             play_commands, secondary_actions, ai_tools, tech_stack, favorite, hidden,
             cover_image, hero_image, accent_color, total_play_seconds, launch_count,
             last_played_at, discovered_from, locked_fields, manifest_hash, last_agent_sync_at,
-            created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            last_viewed_at, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             p.id,
             p.name,
@@ -974,6 +1091,7 @@ export class LaunchdeckDatabase {
             JSON.stringify(p.lockedFields ?? []),
             p.manifestHash ?? null,
             p.lastAgentSyncAt ?? null,
+            p.lastViewedAt ?? null,
             p.createdAt ?? new Date().toISOString(),
             p.updatedAt ?? new Date().toISOString()
           ]

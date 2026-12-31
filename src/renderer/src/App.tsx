@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { AddProjectModal } from './components/AddProjectModal';
 import { CommandPalette } from './components/CommandPalette';
 import { HomeShelf } from './components/HomeShelf';
+import { ProjectContextMenu } from './components/ProjectContextMenu';
 import { ProjectDetail } from './components/ProjectDetail';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
@@ -75,20 +76,27 @@ export default function App() {
   );
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0B0E13] text-[#F1F5F9] overflow-hidden">
+    <div className="h-screen w-screen flex flex-col bg-[#111113] text-[#EAECEF] overflow-hidden">
       <TopBar />
 
-      <div className="flex-1 flex min-h-0 overflow-hidden">
+      <div className="flex-1 flex min-h-0 overflow-hidden px-2.5 pb-2.5 gap-2.5">
         <Sidebar />
-        <main className="flex-1 min-w-0 h-full overflow-y-auto bg-[#0B0E13]">
-          {selectedProject ? <ProjectDetail project={selectedProject} /> : <HomeShelf />}
+        <main className="flex-1 min-w-0 h-full overflow-hidden">
+          {selectedProject ? (
+            <ProjectDetail key={selectedProject.id} project={selectedProject} />
+          ) : (
+            <div key="home-shelf" className="h-full rounded-[14px] bg-[#19191D] overflow-y-auto ld-enter-stage">
+              <HomeShelf />
+            </div>
+          )}
         </main>
       </div>
 
-      {/* Modals */}
+      {/* Modals & Context Menu */}
       <AddProjectModal />
       <SettingsModal />
       <CommandPalette />
+      <ProjectContextMenu />
 
       {/* Toast Notifications */}
       {toasts.length > 0 && (
@@ -99,12 +107,12 @@ export default function App() {
           {toasts.map((toast) => (
             <div
               key={toast.id}
-              className={`rounded-lg px-3.5 py-2.5 text-xs border shadow-xl flex items-center justify-between gap-3 ${
+              className={`ld-enter-toast rounded-[12px] px-3.5 py-2.5 text-xs shadow-2xl flex items-center justify-between gap-3 border border-white/[0.06] ${
                 toast.tone === 'error'
-                  ? 'bg-red-950/95 border-red-500/50 text-red-100'
+                  ? 'bg-[#2A191B] text-[#F9B4B4]'
                   : toast.tone === 'success'
-                    ? 'bg-emerald-950/95 border-emerald-500/50 text-emerald-100'
-                    : 'bg-[#161C26] border-[#334155] text-slate-100'
+                    ? 'bg-[#172821] text-[#A8ECCE]'
+                    : 'bg-[#25252C] text-[#EAECEF]'
               }`}
             >
               <span>{toast.text}</span>

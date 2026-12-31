@@ -55,10 +55,14 @@ interface LauncherState {
   aiToolFilter: string;
   sortMode: SortMode;
 
-  // Modals & Toasts
+  // Modals, Context Menu, Preview Suspension & Toasts
   addModalOpen: boolean;
   settingsModalOpen: boolean;
   commandPaletteOpen: boolean;
+  projectContextMenu: { projectId: string; x: number; y: number } | null;
+  previewOverlayCount: number;
+  previewSuspended: boolean;
+  pendingPromptDraft: { projectId: string; text: string } | null;
   toasts: ToastMessage[];
 
   // Actions
@@ -81,6 +85,11 @@ interface LauncherState {
   setAddModalOpen: (open: boolean) => void;
   setSettingsModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  openProjectContextMenu: (projectId: string, x: number, y: number) => void;
+  closeProjectContextMenu: () => void;
+  pushPreviewOverlay: () => void;
+  popPreviewOverlay: () => void;
+  setPendingPromptDraft: (draft: { projectId: string; text: string } | null) => void;
   pushToast: (text: string, tone?: 'info' | 'success' | 'error') => void;
   dismissToast: (id: string) => void;
 
@@ -109,6 +118,8 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   externalTools: [],
   settings: {
     minimizeToTray: true,
+    launchAtLogin: false,
+    lowMemoryTrayMode: false,
     autoDiscoverAntigravity: true,
     defaultDispatchMode: 'clipboard_focus',
     mcpConfig: { enabled: true, port: 48215, token: '' },
@@ -134,6 +145,10 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   addModalOpen: false,
   settingsModalOpen: false,
   commandPaletteOpen: false,
+  projectContextMenu: null,
+  previewOverlayCount: 0,
+  previewSuspended: false,
+  pendingPromptDraft: null,
   toasts: [],
 
   bootstrap: async () => {
@@ -239,11 +254,16 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   },
 
   selectProject: (projectId, tab) => {
+    const nowIso = new Date().toISOString();
     set((s) => ({
       selectedProjectId: projectId,
-      activeDetailTab: tab ?? (projectId === s.selectedProjectId ? s.activeDetailTab : 'overview')
+      activeDetailTab: tab ?? (projectId === s.selectedProjectId ? s.activeDetailTab : 'overview'),
+      projects: projectId
+        ? s.projects.map((p) => (p.id === projectId ? { ...p, lastViewedAt: nowIso } : p))
+        : s.projects
     }));
     if (projectId) {
+      void window.launchdeck.markProjectViewed(projectId);
       void get().loadProjectLogs(projectId);
       void get().refreshGitStatus(projectId);
     }
@@ -257,9 +277,93 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   setAiToolFilter: (aiToolFilter) => set({ aiToolFilter }),
   setSortMode: (sortMode) => set({ sortMode }),
 
-  setAddModalOpen: (addModalOpen) => set({ addModalOpen }),
-  setSettingsModalOpen: (settingsModalOpen) => set({ settingsModalOpen }),
-  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  setAddModalOpen: (addModalOpen) =>
+    set((s) => {
+      const previewSuspended =
+        addModalOpen ||
+        s.settingsModalOpen ||
+        s.commandPaletteOpen ||
+        Boolean(s.projectContextMenu) ||
+        s.previewOverlayCount > 0;
+      if (previewSuspended !== s.previewSuspended) {
+        void window.launchdeck.setPreviewSuspended(previewSuspended);
+      }
+      return { addModalOpen, previewSuspended };
+    }),
+
+  setSettingsModalOpen: (settingsModalOpen) =>
+    set((s) => {
+      const previewSuspended =
+        s.addModalOpen ||
+        settingsModalOpen ||
+        s.commandPaletteOpen ||
+        Boolean(s.projectContextMenu) ||
+        s.previewOverlayCount > 0;
+      if (previewSuspended !== s.previewSuspended) {
+        void window.launchdeck.setPreviewSuspended(previewSuspended);
+      }
+      return { settingsModalOpen, previewSuspended };
+    }),
+
+  setCommandPaletteOpen: (commandPaletteOpen) =>
+    set((s) => {
+      const previewSuspended =
+        s.addModalOpen ||
+        s.settingsModalOpen ||
+        commandPaletteOpen ||
+        Boolean(s.projectContextMenu) ||
+        s.previewOverlayCount > 0;
+      if (previewSuspended !== s.previewSuspended) {
+        void window.launchdeck.setPreviewSuspended(previewSuspended);
+      }
+      return { commandPaletteOpen, previewSuspended };
+    }),
+
+  openProjectContextMenu: (projectId, x, y) =>
+    set((s) => {
+      const previewSuspended = true;
+      if (!s.previewSuspended) {
+        void window.launchdeck.setPreviewSuspended(true);
+      }
+      return { projectContextMenu: { projectId, x, y }, previewSuspended };
+    }),
+
+  closeProjectContextMenu: () =>
+    set((s) => {
+      const previewSuspended =
+        s.addModalOpen || s.settingsModalOpen || s.commandPaletteOpen || s.previewOverlayCount > 0;
+      if (previewSuspended !== s.previewSuspended) {
+        void window.launchdeck.setPreviewSuspended(previewSuspended);
+      }
+      return { projectContextMenu: null, previewSuspended };
+    }),
+
+  pushPreviewOverlay: () =>
+    set((s) => {
+      const previewOverlayCount = s.previewOverlayCount + 1;
+      const previewSuspended = true;
+      if (!s.previewSuspended) {
+        void window.launchdeck.setPreviewSuspended(true);
+      }
+      return { previewOverlayCount, previewSuspended };
+    }),
+
+  popPreviewOverlay: () =>
+    set((s) => {
+      const previewOverlayCount = Math.max(0, s.previewOverlayCount - 1);
+      const previewSuspended =
+        s.addModalOpen ||
+        s.settingsModalOpen ||
+        s.commandPaletteOpen ||
+        Boolean(s.projectContextMenu) ||
+        previewOverlayCount > 0;
+      if (previewSuspended !== s.previewSuspended) {
+        void window.launchdeck.setPreviewSuspended(previewSuspended);
+      }
+      return { previewOverlayCount, previewSuspended };
+    }),
+
+  setPendingPromptDraft: (pendingPromptDraft) => set({ pendingPromptDraft }),
 
   pushToast: (text, tone = 'info') => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;

@@ -24,40 +24,39 @@ export const ProceduralCover: React.FC<{
   className?: string;
 }> = ({ project, variant = 'card', className = '' }) => {
   const seed = hashString(project.id + project.name);
-  const angle = 115 + (seed % 55);
-  const accent = project.accentColor || '#10B981';
-  const offsetX = 12 + (seed % 60);
-  const offsetY = 10 + ((seed >> 4) % 50);
+  const angle = 120 + (seed % 50);
+  const accent = project.accentColor || '#E07A38';
+  const offsetX = 16 + (seed % 60);
+  const offsetY = 14 + ((seed >> 4) % 50);
 
   return (
     <div
       className={`relative overflow-hidden select-none ${className}`}
       style={{
-        background: `linear-gradient(${angle}deg, #10141B 0%, #161C26 52%, #0B0E13 100%)`
+        background: `linear-gradient(${angle}deg, #16161A 0%, #1F1F25 54%, #111113 100%)`
       }}
     >
-      {/* Subtle seeded geometric accent field */}
       <div
-        className="absolute inset-0 opacity-30 pointer-events-none"
+        className="absolute inset-0 opacity-25 pointer-events-none"
         style={{
           background: `radial-gradient(circle at ${offsetX}% ${offsetY}%, ${accent} 0%, transparent 62%)`
         }}
       />
 
-      {/* Crisp tactical corner hairlines */}
       <svg
-        className="absolute inset-0 w-full h-full opacity-[0.14] pointer-events-none"
+        className="absolute inset-0 w-full h-full opacity-[0.1] pointer-events-none"
         viewBox="0 0 400 240"
         preserveAspectRatio="none"
         aria-hidden="true"
       >
         <line x1="0" y1={40 + (seed % 80)} x2="400" y2={140 + (seed % 60)} stroke={accent} strokeWidth="1" />
-        <line x1={80 + (seed % 140)} y1="0" x2={220 + (seed % 140)} y2="240" stroke="#94A3B8" strokeWidth="1" />
+        <line x1={80 + (seed % 140)} y1="0" x2={220 + (seed % 140)} y2="240" stroke="#9297A3" strokeWidth="1" />
         <rect
           x={260 + (seed % 70)}
           y={24 + (seed % 50)}
           width="72"
           height="72"
+          rx="10"
           fill="none"
           stroke={accent}
           strokeWidth="1"
@@ -68,27 +67,26 @@ export const ProceduralCover: React.FC<{
         <div className="relative z-10 h-full w-full p-4 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
             <span
-              className="inline-flex items-center justify-center w-8 h-8 rounded-md text-xs font-bold tracking-tight border"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-[9px] text-xs font-bold tracking-tight"
               style={{
-                backgroundColor: '#0B0E13CC',
-                borderColor: `${accent}66`,
+                backgroundColor: 'rgba(17,17,19,0.75)',
                 color: accent
               }}
             >
               {getInitials(project.name)}
             </span>
-            <span className="text-[11px] font-mono text-slate-400 bg-[#0B0E13]/80 border border-[#242E3F] px-2 py-0.5 rounded">
+            <span className="text-[11px] font-mono text-[#9297A3] bg-[#111113]/75 px-2 py-0.5 rounded-full">
               {project.techStack[0] ?? KIND_LABEL[project.kind]}
             </span>
           </div>
 
           <div>
-            <div className="text-base font-semibold text-slate-100 leading-snug line-clamp-2 tracking-tight">
+            <div className="text-base font-semibold text-[#EAECEF] leading-snug line-clamp-2 tracking-tight">
               {project.name}
             </div>
             {project.aiTools.length > 0 && (
-              <div className="mt-1 text-[11px] text-slate-400 truncate">
-                Built with {project.aiTools.slice(0, 2).join(', ')}
+              <div className="mt-1 text-[11px] text-[#9297A3] truncate">
+                {project.aiTools.slice(0, 2).join(' · ')}
               </div>
             )}
           </div>

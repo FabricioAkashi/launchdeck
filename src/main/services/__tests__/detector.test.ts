@@ -2,7 +2,12 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { detectProjectInFolder, isLikelyProjectFolder } from '../detector';
+import {
+  checkEnvStatusForFolder,
+  createEnvFromExampleForFolder,
+  detectProjectInFolder,
+  isLikelyProjectFolder
+} from '../detector';
 
 const tempDirs: string[] = [];
 
@@ -89,5 +94,25 @@ describe('detector', () => {
     expect(detected.kind).toBe('executable');
     expect(detected.executablePath).toBe(path.join(dir, 'Builds', 'SpacePrototype.exe'));
     expect(detected.techStack).toContain('Unity');
+  });
+
+  it('detects missing .env when .env.example exists and creates .env from example', () => {
+    const dir = makeTempDir('env');
+    fs.writeFileSync(path.join(dir, '.env.example'), 'API_KEY=changeme\nPORT=3000\n', 'utf-8');
+
+    const before = checkEnvStatusForFolder(dir);
+    expect(before.hasExample).toBe(true);
+    expect(before.hasEnv).toBe(false);
+    expect(before.missingEnv).toBe(true);
+    expect(before.exampleFile).toBe('.env.example');
+
+    const created = createEnvFromExampleForFolder(dir);
+    expect(created.created).toBe(true);
+    expect(created.envPath).toBe(path.join(dir, '.env'));
+    expect(fs.readFileSync(path.join(dir, '.env'), 'utf-8')).toContain('API_KEY=changeme');
+
+    const after = checkEnvStatusForFolder(dir);
+    expect(after.hasEnv).toBe(true);
+    expect(after.missingEnv).toBe(false);
   });
 });

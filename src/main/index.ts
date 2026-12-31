@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { app, BrowserWindow, clipboard, shell } from 'electron';
+import { app, BrowserWindow, clipboard, Menu, shell } from 'electron';
 import { registerIpcHandlers } from './ipcHandlers';
 import { AgentBridgeService } from './services/agentBridge';
 import { AntigravityDiscoveryService } from './services/antigravityDiscovery';
@@ -8,6 +8,7 @@ import { AssetStore, registerAssetSchemePrivileges } from './services/assetStore
 import { LaunchdeckDatabase } from './services/database';
 import { ManifestSyncService } from './services/manifestSync';
 import { LaunchdeckMcpServer } from './services/mcpServer';
+import { PreviewManager } from './services/previewManager';
 import { ProcessManager } from './services/processManager';
 import { FolderScanner } from './services/scanner';
 import { captureWebScreenshot } from './services/screenshotService';
@@ -21,10 +22,45 @@ let mainWindow: BrowserWindow | null = null;
 let isQuitting = false;
 let db: LaunchdeckDatabase | null = null;
 let processManager: ProcessManager | null = null;
+let previewManager: PreviewManager | null = null;
 let scanner: FolderScanner | null = null;
 let mcpServer: LaunchdeckMcpServer | null = null;
 let updaterService: UpdaterService | null = null;
 let trayManager: TrayManager | null = null;
+let lowMemoryTrayTimer: NodeJS.Timeout | null = null;
+
+function clearLowMemoryTrayTimer(): void {
+  if (lowMemoryTrayTimer) {
+    clearTimeout(lowMemoryTrayTimer);
+    lowMemoryTrayTimer = null;
+  }
+}
+
+function scheduleLowMemoryTrayDestroy(): void {
+  clearLowMemoryTrayTimer();
+  const enabled = db?.getSettings().lowMemoryTrayMode ?? false;
+  if (!enabled) return;
+  lowMemoryTrayTimer = setTimeout(() => {
+    lowMemoryTrayTimer = null;
+    if (isQuitting) return;
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      previewManager?.destroy();
+      mainWindow.destroy();
+      mainWindow = null;
+    }
+  }, 60_000);
+}
+
+function applyLaunchAtLoginSetting(enabled: boolean) {
+  if (app.isPackaged) {
+    app.setLoginItemSettings({
+      openAtLogin: enabled,
+      path: process.execPath,
+      args: ['--hidden']
+    });
+  }
+  return db!.updateSettings({ launchAtLogin: enabled });
+}
 
 function resolveAppIcon(): string | undefined {
   const candidates = [
@@ -42,16 +78,42 @@ function sendToRenderer(channel: string, ...args: unknown[]): void {
   }
 }
 
+function revealWindow(win: BrowserWindow | null): void {
+  if (!win || win.isDestroyed()) return;
+  if (win.isMinimized()) win.restore();
+  // On Windows, the very first ShowWindow() call can honor a parent process's SW_HIDE
+  // STARTUPINFO flag; calling show() twice ensures the window always opens visibly.
+  win.show();
+  if (!win.isVisible()) {
+    win.show();
+  }
+  win.moveTop();
+  win.focus();
+  setTimeout(() => {
+    if (!win.isDestroyed()) {
+      if (!win.isVisible()) win.show();
+      win.moveTop();
+      win.focus();
+    }
+  }, 80);
+}
+
 function showMainWindow(projectId?: string | null): void {
-  if (!mainWindow || mainWindow.isDestroyed()) {
+  clearLowMemoryTrayTimer();
+  const hadWindow = Boolean(mainWindow && !mainWindow.isDestroyed());
+  if (!hadWindow) {
     createWindow();
   }
   if (!mainWindow) return;
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+  revealWindow(mainWindow);
   if (projectId !== undefined) {
-    sendToRenderer('tray:navigate', projectId);
+    if (hadWindow) {
+      sendToRenderer('tray:navigate', projectId);
+    } else {
+      mainWindow.webContents.once('did-finish-load', () => {
+        sendToRenderer('tray:navigate', projectId);
+      });
+    }
   }
 }
 
@@ -62,12 +124,12 @@ function createWindow(): void {
     minWidth: 960,
     minHeight: 620,
     show: false,
-    backgroundColor: '#0B0E13',
+    backgroundColor: '#111113',
     icon: resolveAppIcon(),
     titleBarStyle: 'hidden',
     titleBarOverlay: {
-      color: '#10141B',
-      symbolColor: '#94A3B8',
+      color: '#111113',
+      symbolColor: '#9297A3',
       height: 44
     },
     webPreferences: {
@@ -78,22 +140,64 @@ function createWindow(): void {
     }
   });
 
-  mainWindow.on('ready-to-show', () => {
-    mainWindow?.show();
+  mainWindow.once('ready-to-show', () => {
+    revealWindow(mainWindow);
+  });
+
+  mainWindow.webContents.once('did-finish-load', () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      revealWindow(mainWindow);
+    }
+  });
+
+  mainWindow.on('show', () => {
+    clearLowMemoryTrayTimer();
   });
 
   mainWindow.on('close', (event) => {
-    if (isQuitting) return;
+    if (isQuitting) {
+      previewManager?.destroy();
+      return;
+    }
     const minimizeToTray = db?.getSettings().minimizeToTray ?? true;
     if (minimizeToTray) {
       event.preventDefault();
+      previewManager?.destroy();
       mainWindow?.hide();
+      scheduleLowMemoryTrayDestroy();
+    } else {
+      previewManager?.destroy();
     }
+  });
+
+  mainWindow.on('closed', () => {
+    previewManager?.destroy();
+    mainWindow = null;
   });
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url);
     return { action: 'deny' };
+  });
+
+  // Native right-click edit menu for text inputs and highlighted text in the renderer
+  mainWindow.webContents.on('context-menu', (_event, params) => {
+    if (!params.isEditable && !params.selectionText.trim()) return;
+    const template: Electron.MenuItemConstructorOptions[] = [];
+    if (params.isEditable) {
+      template.push(
+        { role: 'cut', enabled: params.editFlags.canCut },
+        { role: 'copy', enabled: params.editFlags.canCopy },
+        { role: 'paste', enabled: params.editFlags.canPaste },
+        { type: 'separator' },
+        { role: 'selectAll', enabled: params.editFlags.canSelectAll }
+      );
+    } else if (params.selectionText.trim()) {
+      template.push({ role: 'copy' });
+    }
+    if (template.length > 0 && mainWindow && !mainWindow.isDestroyed()) {
+      Menu.buildFromTemplate(template).popup({ window: mainWindow });
+    }
   });
 
   if (process.env.ELECTRON_RENDERER_URL) {
@@ -153,11 +257,19 @@ app.whenReady().then(async () => {
     notifyProjectsChanged: refreshTrayAndNotifyProjects
   });
 
+  previewManager = new PreviewManager({
+    db,
+    assets,
+    getWindow: () => mainWindow,
+    notifyProjectsChanged: refreshTrayAndNotifyProjects
+  });
+
   mcpServer = new LaunchdeckMcpServer({
     db,
     assets,
     processManager,
     captureScreenshot: captureWebScreenshot,
+    captureFromLivePreview: (url) => previewManager?.captureMatchingUrl(url) ?? Promise.resolve(null),
     notifyProjectsChanged: refreshTrayAndNotifyProjects
   });
   await mcpServer.start();
@@ -183,6 +295,8 @@ app.whenReady().then(async () => {
   updaterService = new UpdaterService({
     prepareForInstall: async () => {
       isQuitting = true;
+      clearLowMemoryTrayTimer();
+      previewManager?.destroy();
       await Promise.all([
         processManager?.stopAll(),
         scanner?.stopAll(),
@@ -198,15 +312,22 @@ app.whenReady().then(async () => {
     assets,
     scanner,
     processManager,
+    previewManager,
     antigravityDiscovery,
     agentBridge,
     mcpServer,
     updater: updaterService,
+    setLaunchAtLogin: applyLaunchAtLoginSetting,
     getWindow: () => mainWindow,
     notifyProjectsChanged: refreshTrayAndNotifyProjects
   });
 
-  createWindow();
+  const openedAsHidden =
+    process.argv.includes('--hidden') ||
+    (process.platform === 'darwin' && app.getLoginItemSettings().wasOpenedAsHidden);
+  if (!openedAsHidden) {
+    createWindow();
+  }
 
   updaterService.init((status) => {
     sendToRenderer('updater:status', status);
@@ -221,6 +342,8 @@ app.whenReady().then(async () => {
 });
 
 app.on('before-quit', async (event) => {
+  clearLowMemoryTrayTimer();
+  previewManager?.destroy();
   updaterService?.dispose();
   if (!isQuitting) {
     isQuitting = true;

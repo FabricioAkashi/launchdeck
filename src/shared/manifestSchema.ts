@@ -5,7 +5,8 @@ const playCommandSchema = z.object({
   label: z.string().min(1).max(80),
   command: z.string().min(1).max(500),
   cwd: z.string().max(260).optional(),
-  autoOpenUrl: z.boolean().optional()
+  autoOpenUrl: z.boolean().optional(),
+  env: z.record(z.string().max(1000)).optional()
 });
 
 const secondaryActionSchema = z.object({

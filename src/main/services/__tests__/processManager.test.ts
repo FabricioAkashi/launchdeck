@@ -6,6 +6,7 @@ import { LaunchdeckDatabase } from '../database';
 import {
   extractLocalhostUrls,
   extractPortConflict,
+  formatErrorTailMarkdown,
   ProcessManager,
   stripAnsi
 } from '../processManager';
@@ -112,6 +113,110 @@ describe('processManager helpers', () => {
     expect(openedUrls).toEqual(['https://hybrid-demo.vercel.app']);
     expect(pm.getRunningStates()).toHaveLength(0);
     expect(db.getProject(project.id)?.launchCount).toBe(1);
+
+    await pm.stopAll();
+    db.close();
+  });
+
+  it('injects PlayCommand.env into spawned child processes', async () => {
+    const dir = makeTempDir();
+    const db = await LaunchdeckDatabase.open(path.join(dir, 'test-env.db'));
+
+    const pm = new ProcessManager(db, {
+      onStateChange: () => {},
+      onLogs: () => {},
+      onOpenExternalUrl: () => {},
+      onProjectsChanged: () => {}
+    });
+
+    const project = db.createProject({
+      name: 'Env Runner',
+      kind: 'code',
+      rootPath: dir,
+      playCommands: [
+        {
+          id: 'env-cmd',
+          label: 'EnvCheck',
+          command: 'node -e "console.log(\'PORT=\' + process.env.PORT + \';TAG=\' + process.env.LD_TEST_TAG)"',
+          autoOpenUrl: false,
+          env: { PORT: '4455', LD_TEST_TAG: 'copper-matte' }
+        }
+      ]
+    });
+
+    await pm.launchProject(project);
+
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline && pm.getRunningStates().length > 0) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    const joined = pm.getLogs(project.id).map((l) => l.text).join('\n');
+    expect(joined).toContain('PORT=4455;TAG=copper-matte');
+
+    await pm.stopAll();
+    db.close();
+  });
+
+  it('extracts ANSI-stripped Markdown diagnostic error tail for agent dispatch', async () => {
+    const dir = makeTempDir();
+    const db = await LaunchdeckDatabase.open(path.join(dir, 'test-err.db'));
+
+    const pm = new ProcessManager(db, {
+      onStateChange: () => {},
+      onLogs: () => {},
+      onOpenExternalUrl: () => {},
+      onProjectsChanged: () => {}
+    });
+
+    const project = db.createProject({
+      name: 'Broken Build',
+      kind: 'code',
+      rootPath: dir,
+      playCommands: [
+        {
+          id: 'fail-cmd',
+          label: 'Dev',
+          command: 'node -e "console.error(\'\\x1b[31mTypeError: cannot read foo\\x1b[39m\'); process.exit(2)"',
+          autoOpenUrl: false
+        }
+      ]
+    });
+
+    await pm.launchProject(project);
+
+    const deadline = Date.now() + 4000;
+    while (Date.now() < deadline && pm.getRunningStates().length > 0) {
+      await new Promise((r) => setTimeout(r, 80));
+    }
+
+    const markdown = pm.extractErrorTail(project.id, 20);
+    expect(markdown).not.toBeNull();
+    expect(markdown).toContain('**Project:** Broken Build');
+    expect(markdown).toContain('**Exit Code:** 2');
+    expect(markdown).toContain('TypeError: cannot read foo');
+    expect(markdown).not.toContain('\x1b[31m');
+
+    // Pure helper respects maxLines truncation
+    const synthetic = formatErrorTailMarkdown({
+      projectName: 'Demo',
+      command: 'pnpm dev',
+      exitCode: 1,
+      logs: Array.from({ length: 10 }, (_, i) => ({
+        id: String(i),
+        projectId: 'p1',
+        commandId: 'c1',
+        label: 'Dev',
+        stream: 'stderr' as const,
+        text: `\x1b[31mline-${i + 1}\x1b[39m`,
+        timestamp: new Date().toISOString()
+      })),
+      maxLines: 3
+    });
+    expect(synthetic).toContain('line-8');
+    expect(synthetic).toContain('line-10');
+    expect(synthetic).not.toContain('line-7');
+    expect(synthetic).not.toContain('\x1b[');
 
     await pm.stopAll();
     db.close();

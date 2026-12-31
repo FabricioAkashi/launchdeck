@@ -45,21 +45,21 @@ const DISPATCH_OPTIONS: Array<{ mode: AgentDispatchMode; label: string; desc: st
 function renderDispatchBadge(entry: PromptEntry) {
   if (entry.dispatchStatus === 'queued') {
     return (
-      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium border bg-amber-950/70 text-amber-300 border-amber-700/70">
+      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#2E261A] text-[#E5A93B]">
         Queued
       </span>
     );
   }
   if (entry.dispatchStatus === 'sent') {
     return (
-      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium border bg-sky-950/70 text-sky-300 border-sky-700/70">
+      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#1D2833] text-[#7CC4FA]">
         Sent
       </span>
     );
   }
   if (entry.dispatchStatus === 'done') {
     return (
-      <span className="px-1.5 py-0.5 rounded text-[10px] font-medium border bg-emerald-950/70 text-emerald-300 border-emerald-700/70">
+      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#192C25] text-[#3FB984]">
         Done
       </span>
     );
@@ -70,14 +70,14 @@ function renderDispatchBadge(entry: PromptEntry) {
 function renderSourceBadge(entry: PromptEntry) {
   if (entry.source === 'agent') {
     return (
-      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono border bg-violet-950/70 text-violet-300 border-violet-700/60">
+      <span className="px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#272235] text-[#C4B5FD]">
         Agent Log
       </span>
     );
   }
   if (entry.source === 'repo_file') {
     return (
-      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-mono border bg-[#161C26] text-slate-300 border-[#334155]">
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-mono bg-[#25252C] text-[#9297A3]">
         <FileCode2 className="w-2.5 h-2.5" aria-hidden="true" />
         Repo Spec
       </span>
@@ -98,7 +98,6 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
   const [dispatching, setDispatching] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
-  // Draft form state
   const [draftType, setDraftType] = useState<PromptEntryType>('prompt');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftContent, setDraftContent] = useState('');
@@ -227,17 +226,17 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1">
           <button
             type="button"
             onClick={() => setTypeFilter('all')}
-            className={`h-7 px-2.5 rounded text-xs border ${
+            className={`h-7 px-2.5 rounded-[8px] text-xs transition-colors ${
               typeFilter === 'all'
-                ? 'bg-[#1C2431] text-slate-100 border-[#334155] font-medium'
-                : 'bg-[#10141B] text-slate-400 border-[#242E3F] hover:text-slate-200'
+                ? 'bg-[#25252C] text-[#EAECEF] font-medium'
+                : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#202026]'
             }`}
           >
             All ({entries.length})
@@ -247,10 +246,10 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
               key={t}
               type="button"
               onClick={() => setTypeFilter(t)}
-              className={`h-7 px-2.5 rounded text-xs border ${
+              className={`h-7 px-2.5 rounded-[8px] text-xs transition-colors ${
                 typeFilter === t
-                  ? 'bg-[#1C2431] text-slate-100 border-[#334155] font-medium'
-                  : 'bg-[#10141B] text-slate-400 border-[#242E3F] hover:text-slate-200'
+                  ? 'bg-[#25252C] text-[#EAECEF] font-medium'
+                  : 'text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#202026]'
               }`}
             >
               {PROMPT_TYPE_META[t].label}
@@ -261,7 +260,7 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
         <button
           type="button"
           onClick={startNew}
-          className="h-8 px-3 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-semibold text-xs flex items-center gap-1.5"
+          className="h-8 px-3 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 transition-colors"
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
           New Entry
@@ -269,24 +268,24 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
       </div>
 
       {/* Split Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 min-h-[420px]">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-[420px]">
         {/* Left List */}
-        <div className="lg:col-span-4 rounded-lg bg-[#10141B] border border-[#242E3F] overflow-hidden flex flex-col">
+        <div className="lg:col-span-4 rounded-[12px] bg-[#202026] overflow-hidden flex flex-col p-1.5">
           {loading ? (
-            <div className="p-4 space-y-2">
-              <div className="h-14 rounded bg-[#161C26] animate-pulse" />
-              <div className="h-14 rounded bg-[#161C26] animate-pulse" />
+            <div className="p-2 space-y-2">
+              <div className="h-14 rounded-[10px] bg-[#25252C] animate-pulse" />
+              <div className="h-14 rounded-[10px] bg-[#25252C] animate-pulse" />
             </div>
           ) : filtered.length === 0 ? (
             <div className="flex-1 flex flex-col items-center justify-center p-6 text-center">
-              <FileText className="w-6 h-6 text-slate-600 mb-2" aria-hidden="true" />
-              <p className="text-xs text-slate-300 font-medium">No saved prompts or notes yet</p>
-              <p className="mt-1 text-[11px] text-slate-500">
-                Store reusable system prompts, specs, feature ideas, or agent session logs.
+              <FileText className="w-6 h-6 text-[#646975] mb-2" aria-hidden="true" />
+              <p className="text-xs text-[#EAECEF] font-medium">No saved prompts or notes yet</p>
+              <p className="mt-1 text-[11px] text-[#646975]">
+                Store reusable system prompts, specs, ideas, or agent session logs.
               </p>
             </div>
           ) : (
-            <ul className="divide-y divide-[#242E3F] overflow-y-auto max-h-[500px]">
+            <ul className="space-y-1 overflow-y-auto max-h-[500px]">
               {filtered.map((entry) => {
                 const active = selectedId === entry.id && !editing;
                 const meta = PROMPT_TYPE_META[entry.type];
@@ -298,29 +297,27 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                         setSelectedId(entry.id);
                         setEditing(false);
                       }}
-                      className={`w-full p-3 text-left transition-colors ${
-                        active ? 'bg-[#1C2431]' : 'hover:bg-[#161C26]'
+                      className={`w-full p-2.5 rounded-[10px] text-left transition-colors ${
+                        active ? 'bg-[#2E2E37]' : 'hover:bg-[#25252C]'
                       }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-1.5">
                         <div className="flex flex-wrap items-center gap-1">
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium border ${meta.badgeClass}`}
-                          >
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${meta.badgeClass}`}>
                             {meta.label}
                           </span>
                           {renderDispatchBadge(entry)}
                           {renderSourceBadge(entry)}
                         </div>
-                        <span className="text-[10px] font-mono text-slate-500">
+                        <span className="text-[10px] font-mono text-[#646975]">
                           {formatRelativeDate(entry.updatedAt)}
                         </span>
                       </div>
-                      <div className="mt-1.5 text-xs font-semibold text-slate-100 truncate">
+                      <div className="mt-1.5 text-xs font-semibold text-[#EAECEF] truncate">
                         {entry.title}
                       </div>
                       {entry.content && (
-                        <div className="mt-0.5 text-[11px] text-slate-400 line-clamp-2">
+                        <div className="mt-0.5 text-[11px] text-[#9297A3] line-clamp-2">
                           {entry.content}
                         </div>
                       )}
@@ -333,18 +330,18 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
         </div>
 
         {/* Right Viewer / Editor */}
-        <div className="lg:col-span-8 rounded-lg bg-[#10141B] border border-[#242E3F] p-5 flex flex-col">
+        <div className="lg:col-span-8 rounded-[12px] bg-[#202026] p-5 flex flex-col">
           {editing ? (
-            <form onSubmit={handleSave} className="space-y-4 flex-1 flex flex-col">
-              <div className="flex flex-wrap items-center gap-3">
+            <form onSubmit={handleSave} className="space-y-3.5 flex-1 flex flex-col">
+              <div className="flex flex-wrap items-center gap-2.5">
                 <select
                   value={draftType}
                   onChange={(e) => setDraftType(e.target.value as PromptEntryType)}
                   aria-label="Entry type"
-                  className="h-9 px-2.5 rounded bg-[#0B0E13] border border-[#242E3F] text-xs text-slate-100 outline-none focus:border-emerald-500"
+                  className="h-9 px-2.5 rounded-[10px] bg-[#111113] text-xs text-[#EAECEF]"
                 >
                   {ENTRY_TYPES.map((t) => (
-                    <option key={t} value={t}>
+                    <option key={t} value={t} className="bg-[#19191D]">
                       {PROMPT_TYPE_META[t].label}
                     </option>
                   ))}
@@ -354,14 +351,14 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                   type="text"
                   value={draftTitle}
                   onChange={(e) => setDraftTitle(e.target.value)}
-                  placeholder="Entry title (e.g. Initial architecture prompt, v2 refactor spec)"
+                  placeholder="Entry title..."
                   required
-                  className="flex-1 min-w-[200px] h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-sm text-slate-100 placeholder:text-slate-600 outline-none focus:border-emerald-500"
+                  className="flex-1 min-w-[200px] h-9 px-3 rounded-[10px] bg-[#111113] text-sm text-[#EAECEF] placeholder:text-[#646975]"
                 />
               </div>
 
               <div>
-                <label htmlFor="prompt-chat-url" className="block text-[11px] text-slate-400 mb-1">
+                <label htmlFor="prompt-chat-url" className="block text-[11px] text-[#9297A3] mb-1">
                   AI Chat / Thread URL (optional)
                 </label>
                 <input
@@ -370,12 +367,12 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                   value={draftChatUrl}
                   onChange={(e) => setDraftChatUrl(e.target.value)}
                   placeholder="https://..."
-                  className="w-full h-8 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-xs font-mono text-slate-200 placeholder:text-slate-600 outline-none focus:border-emerald-500"
+                  className="w-full h-8 px-3 rounded-[10px] bg-[#111113] text-xs font-mono text-[#EAECEF] placeholder:text-[#646975]"
                 />
               </div>
 
               <div className="flex-1 flex flex-col">
-                <label htmlFor="prompt-md-body" className="block text-[11px] text-slate-400 mb-1">
+                <label htmlFor="prompt-md-body" className="block text-[11px] text-[#9297A3] mb-1">
                   Content (Markdown supported)
                 </label>
                 <textarea
@@ -383,8 +380,8 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                   rows={11}
                   value={draftContent}
                   onChange={(e) => setDraftContent(e.target.value)}
-                  placeholder="Paste your prompt, technical spec, or session notes in Markdown..."
-                  className="flex-1 w-full rounded bg-[#0B0E13] border border-[#242E3F] p-3 font-mono text-xs text-slate-200 placeholder:text-slate-600 outline-none focus:border-emerald-500 resize-y"
+                  placeholder="Paste your prompt, technical spec, or session notes..."
+                  className="flex-1 w-full rounded-[10px] bg-[#111113] p-3 font-mono text-xs text-[#EAECEF] placeholder:text-[#646975] resize-y"
                 />
               </div>
 
@@ -392,13 +389,13 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                 <button
                   type="button"
                   onClick={() => setEditing(false)}
-                  className="h-8 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-300"
+                  className="h-8 px-3 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#9297A3] hover:text-[#EAECEF]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="h-8 px-4 rounded bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-semibold text-xs"
+                  className="h-8 px-4 rounded-[8px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs"
                 >
                   Save Entry
                 </button>
@@ -406,11 +403,11 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
             </form>
           ) : selectedEntry ? (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[#242E3F]">
+              <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-white/[0.055]">
                 <div>
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span
-                      className={`px-2 py-0.5 rounded text-[10px] font-medium border ${
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
                         PROMPT_TYPE_META[selectedEntry.type].badgeClass
                       }`}
                     >
@@ -418,28 +415,27 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                     </span>
                     {renderDispatchBadge(selectedEntry)}
                     {renderSourceBadge(selectedEntry)}
-                    <span className="text-[11px] font-mono text-slate-500">
+                    <span className="text-[11px] font-mono text-[#646975]">
                       Updated {formatRelativeDate(selectedEntry.updatedAt)}
                     </span>
                   </div>
-                  <h3 className="mt-1.5 text-base font-semibold text-slate-100">
+                  <h3 className="mt-1.5 text-base font-semibold text-[#EAECEF]">
                     {selectedEntry.title}
                   </h3>
                   {selectedEntry.sourceFilePath && (
-                    <div className="mt-0.5 text-[11px] font-mono text-slate-500 break-all">
+                    <div className="mt-0.5 text-[11px] font-mono text-[#646975] break-all">
                       {selectedEntry.sourceFilePath}
                     </div>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {/* Send to Agent split button */}
                   <div className="relative inline-flex" ref={menuRef}>
                     <button
                       type="button"
                       disabled={dispatching}
                       onClick={() => void handleDispatch(selectedEntry, settings.defaultDispatchMode)}
-                      className="h-8 px-3 rounded-l bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-60"
+                      className="h-8 px-3 rounded-l-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-60"
                     >
                       <Send className="w-3.5 h-3.5" aria-hidden="true" />
                       Send to Agent
@@ -450,27 +446,27 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                       onClick={() => setDispatchMenuOpen((v) => !v)}
                       aria-label="Choose agent dispatch mode"
                       aria-expanded={dispatchMenuOpen}
-                      className="h-8 px-2 rounded-r bg-emerald-600 hover:bg-emerald-500 text-[#04130D] border-l border-emerald-950/30 flex items-center justify-center"
+                      className="h-8 px-2 rounded-r-[9px] bg-[#CF6D2E] hover:bg-[#E07A38] text-[#111113] border-l border-black/20 flex items-center justify-center"
                     >
                       <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                     </button>
 
                     {dispatchMenuOpen && (
-                      <div className="absolute right-0 top-full mt-1.5 w-72 rounded-md bg-[#161C26] border border-[#334155] shadow-xl py-1 z-30">
+                      <div className="ld-enter-popover absolute right-0 top-full mt-1.5 w-72 rounded-[12px] bg-[#25252C] border border-white/[0.06] shadow-2xl py-1 z-30">
                         {DISPATCH_OPTIONS.map((opt) => (
                           <button
                             key={opt.mode}
                             type="button"
                             onClick={() => void handleDispatch(selectedEntry, opt.mode)}
-                            className="w-full px-3 py-2 text-left hover:bg-[#1C2431] transition-colors"
+                            className="w-full px-3 py-2 text-left hover:bg-[#2E2E37] transition-colors"
                           >
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-medium text-slate-100">{opt.label}</span>
+                              <span className="text-xs font-medium text-[#EAECEF]">{opt.label}</span>
                               {settings.defaultDispatchMode === opt.mode && (
-                                <span className="text-[10px] font-mono text-emerald-400">default</span>
+                                <span className="text-[10px] font-mono text-[#E07A38]">default</span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-400 mt-0.5">{opt.desc}</div>
+                            <div className="text-[11px] text-[#9297A3] mt-0.5">{opt.desc}</div>
                           </button>
                         ))}
                       </div>
@@ -480,10 +476,10 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                   <button
                     type="button"
                     onClick={() => void handleCopy(selectedEntry)}
-                    className="h-8 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5"
+                    className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"
                   >
                     {copiedId === selectedEntry.id ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
+                      <Check className="w-3.5 h-3.5 text-[#3FB984]" aria-hidden="true" />
                     ) : (
                       <Copy className="w-3.5 h-3.5" aria-hidden="true" />
                     )}
@@ -493,7 +489,7 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                   <button
                     type="button"
                     onClick={() => startEdit(selectedEntry)}
-                    className="h-8 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5"
+                    className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"
                   >
                     <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
                     Edit
@@ -503,7 +499,7 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                     type="button"
                     onClick={() => void handleDelete(selectedEntry.id)}
                     aria-label="Delete entry"
-                    className="h-8 w-8 rounded bg-[#161C26] hover:bg-red-950/60 border border-[#242E3F] hover:border-red-500/40 text-slate-400 hover:text-red-400 flex items-center justify-center"
+                    className="h-8 w-8 rounded-[9px] bg-[#25252C] hover:bg-[#E05252]/20 text-[#9297A3] hover:text-[#E05252] flex items-center justify-center"
                   >
                     <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -514,7 +510,7 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                 <button
                   type="button"
                   onClick={() => void window.launchdeck.openUrl(selectedEntry.chatUrl!)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#0B0E13] border border-[#242E3F] hover:border-sky-500/50 text-xs font-mono text-sky-300"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[10px] bg-[#111113] hover:bg-[#25252C] text-xs font-mono text-[#EA8949]"
                 >
                   <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                   {selectedEntry.chatUrl}
@@ -525,17 +521,17 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                 {selectedEntry.content ? (
                   <ReactMarkdown remarkPlugins={[remarkGfm]}>{selectedEntry.content}</ReactMarkdown>
                 ) : (
-                  <p className="text-xs text-slate-500">No Markdown notes written for this entry.</p>
+                  <p className="text-xs text-[#646975]">No Markdown notes written for this entry.</p>
                 )}
               </div>
             </div>
           ) : (
             <div className="flex-1 flex flex-col items-center justify-center text-center p-6">
-              <p className="text-sm text-slate-300">Select an entry or create a new one.</p>
+              <p className="text-sm text-[#9297A3]">Select an entry or create a new one.</p>
               <button
                 type="button"
                 onClick={startNew}
-                className="mt-3 h-8 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 inline-flex items-center gap-1.5"
+                className="mt-3 h-8 px-3 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] inline-flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" aria-hidden="true" />
                 Create First Entry

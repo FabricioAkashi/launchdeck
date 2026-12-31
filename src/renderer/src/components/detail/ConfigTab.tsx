@@ -1,5 +1,17 @@
 import React, { useEffect, useState } from 'react';
-import { EyeOff, FolderOpen, Image as ImageIcon, Lock, Plus, Save, Trash2, Unlock, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  EyeOff,
+  FolderOpen,
+  Image as ImageIcon,
+  Lock,
+  Plus,
+  Save,
+  Trash2,
+  Unlock,
+  X
+} from 'lucide-react';
 import {
   ACCENT_PALETTE,
   type LaunchTarget,
@@ -26,7 +38,23 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
   const [secondaryActions, setSecondaryActions] = useState<SecondaryAction[]>(
     project.secondaryActions
   );
+  const [expandedEnvIds, setExpandedEnvIds] = useState<Record<string, boolean>>({});
+  const [envDraftsByCmd, setEnvDraftsByCmd] = useState<
+    Record<string, Array<{ id: string; key: string; value: string }>>
+  >({});
   const [saving, setSaving] = useState(false);
+
+  const buildEnvDrafts = (cmds: PlayCommand[]) => {
+    const map: Record<string, Array<{ id: string; key: string; value: string }>> = {};
+    for (const c of cmds) {
+      map[c.id] = Object.entries(c.env ?? {}).map(([key, value]) => ({
+        id: crypto.randomUUID(),
+        key,
+        value
+      }));
+    }
+    return map;
+  };
 
   useEffect(() => {
     setName(project.name);
@@ -38,6 +66,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
     setAccentColor(project.accentColor);
     setPlayCommands(project.playCommands);
     setSecondaryActions(project.secondaryActions);
+    setEnvDraftsByCmd(buildEnvDrafts(project.playCommands));
   }, [project]);
 
   const isLocked = (field: LockableProjectField) => project.lockedFields.includes(field);
@@ -62,10 +91,10 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
         onClick={() => void handleToggleLock(field)}
         title={locked ? 'Locked (click to unlock for agent sync)' : 'Click to lock from agent sync'}
         aria-label={locked ? `Unlock ${field} for agent sync` : `Lock ${field} from agent sync`}
-        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] border transition-colors ${
+        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] transition-colors ${
           locked
-            ? 'bg-amber-950/50 text-amber-300 border-amber-700/60 hover:bg-amber-950/80'
-            : 'bg-transparent text-slate-500 border-transparent hover:text-slate-300 hover:border-[#242E3F]'
+            ? 'bg-[#2E261A] text-[#E5A93B]'
+            : 'text-[#646975] hover:text-[#EAECEF] hover:bg-[#25252C]'
         }`}
       >
         {locked ? (
@@ -86,7 +115,20 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
     try {
       const nextName = name.trim() || project.name;
       const nextUrl = url.trim() || null;
-      const nextPlayCommands = playCommands.filter((c) => c.command.trim().length > 0);
+      const nextPlayCommands = playCommands
+        .filter((c) => c.command.trim().length > 0)
+        .map((c) => {
+          const rows = envDraftsByCmd[c.id] ?? [];
+          const envObj: Record<string, string> = {};
+          for (const row of rows) {
+            const k = row.key.trim();
+            if (k) envObj[k] = row.value;
+          }
+          return {
+            ...c,
+            env: Object.keys(envObj).length > 0 ? envObj : undefined
+          };
+        });
       const nextSecondary = secondaryActions.filter((a) => a.label.trim() && a.target.trim());
 
       const newlyLocked = new Set<LockableProjectField>(project.lockedFields);
@@ -122,16 +164,40 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
   };
 
   const addPlayCommand = () => {
+    const newId = crypto.randomUUID();
     setPlayCommands((prev) => [
       ...prev,
       {
-        id: crypto.randomUUID(),
+        id: newId,
         label: prev.length === 0 ? 'Dev Server' : `Process ${prev.length + 1}`,
         command: '',
         cwd: '',
         autoOpenUrl: prev.length === 0
       }
     ]);
+    setEnvDraftsByCmd((prev) => ({ ...prev, [newId]: [] }));
+  };
+
+  const addEnvRow = (cmdId: string) => {
+    setExpandedEnvIds((prev) => ({ ...prev, [cmdId]: true }));
+    setEnvDraftsByCmd((prev) => ({
+      ...prev,
+      [cmdId]: [...(prev[cmdId] ?? []), { id: crypto.randomUUID(), key: '', value: '' }]
+    }));
+  };
+
+  const updateEnvRow = (cmdId: string, rowId: string, field: 'key' | 'value', val: string) => {
+    setEnvDraftsByCmd((prev) => ({
+      ...prev,
+      [cmdId]: (prev[cmdId] ?? []).map((r) => (r.id === rowId ? { ...r, [field]: val } : r))
+    }));
+  };
+
+  const removeEnvRow = (cmdId: string, rowId: string) => {
+    setEnvDraftsByCmd((prev) => ({
+      ...prev,
+      [cmdId]: (prev[cmdId] ?? []).filter((r) => r.id !== rowId)
+    }));
   };
 
   const addSecondaryAction = () => {
@@ -192,7 +258,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
     await window.launchdeck.updateProject(project.id, { hidden: true });
     await refreshProjects();
     selectProject(null);
-    pushToast(`Hidden "${project.name}". You can restore hidden projects in Settings.`, 'info');
+    pushToast(`Hidden "${project.name}". Restore hidden projects in Settings.`, 'info');
   };
 
   const handleDelete = async () => {
@@ -206,22 +272,22 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
   const heroPreview = assetUrl(project.heroImage);
 
   return (
-    <form onSubmit={handleSave} className="space-y-6 max-w-4xl">
-      {/* Identity & Paths */}
-      <section className="rounded-lg bg-[#10141B] border border-[#242E3F] p-5 space-y-4">
+    <form onSubmit={handleSave} className="space-y-4">
+      {/* General & Paths */}
+      <section className="rounded-[12px] bg-[#202026] p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-100">General & Paths</h2>
+          <h2 className="text-sm font-semibold text-[#EAECEF]">General & Paths</h2>
           {project.lastAgentSyncAt && (
-            <span className="text-[11px] font-mono text-slate-500">
-              Last synced by agent · {formatRelativeDate(project.lastAgentSyncAt)}
+            <span className="text-[11px] font-mono text-[#646975]">
+              Synced {formatRelativeDate(project.lastAgentSyncAt)}
             </span>
           )}
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label htmlFor="cfg-name" className="block text-xs text-slate-400">
+              <label htmlFor="cfg-name" className="block text-xs text-[#9297A3]">
                 Project Name
               </label>
               {renderLockChip('name')}
@@ -231,31 +297,37 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-sm text-slate-100 outline-none focus:border-emerald-500"
+              className="w-full h-9 px-3 rounded-[10px] bg-[#111113] text-sm text-[#EAECEF]"
             />
           </div>
 
           <div>
-            <label htmlFor="cfg-kind" className="block text-xs text-slate-400 mb-1">
+            <label htmlFor="cfg-kind" className="block text-xs text-[#9297A3] mb-1">
               Launch Type
             </label>
             <select
               id="cfg-kind"
               value={kind}
               onChange={(e) => setKind(e.target.value as ProjectKind)}
-              className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-sm text-slate-100 outline-none focus:border-emerald-500"
+              className="w-full h-9 px-3 rounded-[10px] bg-[#111113] text-sm text-[#EAECEF]"
             >
-              <option value="code">Local App / Dev Server (Commands)</option>
-              <option value="executable">Compiled Binary / Game (.exe)</option>
-              <option value="url">Hosted Web URL</option>
+              <option value="code" className="bg-[#19191D]">
+                Local App / Dev Server
+              </option>
+              <option value="executable" className="bg-[#19191D]">
+                Compiled Binary / Game (.exe)
+              </option>
+              <option value="url" className="bg-[#19191D]">
+                Hosted Web URL
+              </option>
             </select>
           </div>
         </div>
 
         <div className="space-y-3">
           <div>
-            <label htmlFor="cfg-root" className="block text-xs text-slate-400 mb-1">
-              Local Project Folder (for IDE quick-open, Git status, and commands)
+            <label htmlFor="cfg-root" className="block text-xs text-[#9297A3] mb-1">
+              Local Project Folder
             </label>
             <div className="flex gap-2">
               <input
@@ -264,7 +336,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                 value={rootPath}
                 onChange={(e) => setRootPath(e.target.value)}
                 placeholder="C:\dev\my-project"
-                className="flex-1 h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] font-mono text-xs text-slate-200 outline-none focus:border-emerald-500"
+                className="flex-1 h-9 px-3 rounded-[10px] bg-[#111113] font-mono text-xs text-[#EAECEF] placeholder:text-[#646975]"
               />
               <button
                 type="button"
@@ -272,7 +344,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                   const picked = await window.launchdeck.pickFolder();
                   if (picked) setRootPath(picked);
                 }}
-                className="h-9 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5"
+                className="h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"
               >
                 <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
                 Browse
@@ -282,7 +354,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
 
           {kind === 'executable' && (
             <div>
-              <label htmlFor="cfg-exe" className="block text-xs text-slate-400 mb-1">
+              <label htmlFor="cfg-exe" className="block text-xs text-[#9297A3] mb-1">
                 Executable Path (.exe)
               </label>
               <div className="flex gap-2">
@@ -292,7 +364,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                   value={executablePath}
                   onChange={(e) => setExecutablePath(e.target.value)}
                   placeholder="C:\path\to\game.exe"
-                  className="flex-1 h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] font-mono text-xs text-slate-200 outline-none focus:border-emerald-500"
+                  className="flex-1 h-9 px-3 rounded-[10px] bg-[#111113] font-mono text-xs text-[#EAECEF]"
                 />
                 <button
                   type="button"
@@ -300,7 +372,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                     const picked = await window.launchdeck.pickExecutable();
                     if (picked) setExecutablePath(picked);
                   }}
-                  className="h-9 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200"
+                  className="h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF]"
                 >
                   Browse
                 </button>
@@ -310,7 +382,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
 
           <div>
             <div className="flex items-center justify-between mb-1">
-              <label htmlFor="cfg-url" className="block text-xs text-slate-400">
+              <label htmlFor="cfg-url" className="block text-xs text-[#9297A3]">
                 {kind === 'url' ? 'Hosted App URL' : 'Live / Production URL (optional)'}
               </label>
               {renderLockChip('url')}
@@ -321,143 +393,221 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
               value={url}
               onChange={(e) => setUrl(e.target.value)}
               placeholder="https://my-app.vercel.app"
-              className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] font-mono text-xs text-slate-200 outline-none focus:border-emerald-500"
+              className="w-full h-9 px-3 rounded-[10px] bg-[#111113] font-mono text-xs text-[#EAECEF] placeholder:text-[#646975]"
             />
           </div>
 
           {kind !== 'url' && url.trim() && (
             <div>
-              <label htmlFor="cfg-launch-target" className="block text-xs text-slate-400 mb-1">
+              <label htmlFor="cfg-launch-target" className="block text-xs text-[#9297A3] mb-1">
                 Default RUN Target
               </label>
               <select
                 id="cfg-launch-target"
                 value={launchTarget}
                 onChange={(e) => setLaunchTarget(e.target.value as LaunchTarget)}
-                className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-sm text-slate-100 outline-none focus:border-emerald-500"
+                className="w-full h-9 px-3 rounded-[10px] bg-[#111113] text-sm text-[#EAECEF]"
               >
-                <option value="local">Local (Commands / Binary)</option>
-                <option value="url">Live URL (Open in Browser)</option>
+                <option value="local" className="bg-[#19191D]">
+                  Local (Commands / Binary)
+                </option>
+                <option value="url" className="bg-[#19191D]">
+                  Live URL (Open in Browser)
+                </option>
               </select>
             </div>
           )}
         </div>
       </section>
 
-      {/* Multi-Command Primary Play Actions */}
+      {/* Primary Run Commands */}
       {kind === 'code' && (
-        <section className="rounded-lg bg-[#10141B] border border-[#242E3F] p-5 space-y-3">
+        <section className="rounded-[12px] bg-[#202026] p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-slate-100">Primary Run Commands</h2>
+                <h2 className="text-sm font-semibold text-[#EAECEF]">Primary Run Commands</h2>
                 {renderLockChip('playCommands')}
               </div>
-              <p className="text-xs text-slate-500">
-                Add one or multiple commands (for example Backend + Frontend) to launch together on RUN.
+              <p className="text-xs text-[#646975]">
+                Launch one or multiple concurrent commands on RUN.
               </p>
             </div>
             <button
               type="button"
               onClick={addPlayCommand}
-              className="h-8 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1"
+              className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1"
             >
               <Plus className="w-3.5 h-3.5" aria-hidden="true" />
               Add Command
             </button>
           </div>
 
-          <div className="space-y-2.5">
-            {playCommands.map((cmd, idx) => (
-              <div
-                key={cmd.id}
-                className="rounded-md bg-[#0B0E13] border border-[#242E3F] p-3 grid grid-cols-1 md:grid-cols-12 gap-2 items-center"
-              >
-                <input
-                  type="text"
-                  value={cmd.label}
-                  onChange={(e) =>
-                    setPlayCommands((prev) =>
-                      prev.map((c, i) => (i === idx ? { ...c, label: e.target.value } : c))
-                    )
-                  }
-                  placeholder="Label (e.g. Frontend)"
-                  aria-label="Command label"
-                  className="md:col-span-3 h-8 px-2.5 rounded bg-[#161C26] border border-[#242E3F] text-xs text-slate-100 outline-none focus:border-emerald-500"
-                />
-                <input
-                  type="text"
-                  value={cmd.command}
-                  onChange={(e) =>
-                    setPlayCommands((prev) =>
-                      prev.map((c, i) => (i === idx ? { ...c, command: e.target.value } : c))
-                    )
-                  }
-                  placeholder="pnpm dev"
-                  aria-label="Shell command"
-                  className="md:col-span-4 h-8 px-2.5 rounded bg-[#161C26] border border-[#242E3F] font-mono text-xs text-emerald-300 outline-none focus:border-emerald-500"
-                />
-                <input
-                  type="text"
-                  value={cmd.cwd ?? ''}
-                  onChange={(e) =>
-                    setPlayCommands((prev) =>
-                      prev.map((c, i) =>
-                        i === idx ? { ...c, cwd: e.target.value || undefined } : c
-                      )
-                    )
-                  }
-                  placeholder="Subfolder (optional)"
-                  aria-label="Working directory"
-                  className="md:col-span-3 h-8 px-2.5 rounded bg-[#161C26] border border-[#242E3F] font-mono text-xs text-slate-300 outline-none focus:border-emerald-500"
-                />
-                <div className="md:col-span-2 flex items-center justify-between gap-1">
-                  <label className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+          <div className="space-y-2">
+            {playCommands.map((cmd, idx) => {
+              const envRows = envDraftsByCmd[cmd.id] ?? [];
+              const envExpanded = Boolean(expandedEnvIds[cmd.id]);
+              const envCount = envRows.filter((r) => r.key.trim().length > 0).length;
+              return (
+                <div key={cmd.id} className="rounded-[10px] bg-[#19191D] p-2.5 space-y-2">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
                     <input
-                      type="checkbox"
-                      checked={cmd.autoOpenUrl !== false}
+                      type="text"
+                      value={cmd.label}
+                      onChange={(e) =>
+                        setPlayCommands((prev) =>
+                          prev.map((c, i) => (i === idx ? { ...c, label: e.target.value } : c))
+                        )
+                      }
+                      placeholder="Label"
+                      aria-label="Command label"
+                      className="md:col-span-3 h-8 px-2.5 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]"
+                    />
+                    <input
+                      type="text"
+                      value={cmd.command}
+                      onChange={(e) =>
+                        setPlayCommands((prev) =>
+                          prev.map((c, i) => (i === idx ? { ...c, command: e.target.value } : c))
+                        )
+                      }
+                      placeholder="pnpm dev"
+                      aria-label="Shell command"
+                      className="md:col-span-4 h-8 px-2.5 rounded-[8px] bg-[#111113] font-mono text-xs text-[#EA8949]"
+                    />
+                    <input
+                      type="text"
+                      value={cmd.cwd ?? ''}
                       onChange={(e) =>
                         setPlayCommands((prev) =>
                           prev.map((c, i) =>
-                            i === idx ? { ...c, autoOpenUrl: e.target.checked } : c
+                            i === idx ? { ...c, cwd: e.target.value || undefined } : c
                           )
                         )
                       }
-                      className="accent-emerald-500"
+                      placeholder="Subfolder"
+                      aria-label="Working directory"
+                      className="md:col-span-3 h-8 px-2.5 rounded-[8px] bg-[#111113] font-mono text-xs text-[#9297A3]"
                     />
-                    Open URL
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setPlayCommands((prev) => prev.filter((_, i) => i !== idx))}
-                    aria-label="Remove command"
-                    className="text-slate-500 hover:text-red-400 p-1"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
+                    <div className="md:col-span-2 flex items-center justify-between gap-1">
+                      <label className="inline-flex items-center gap-1 text-[11px] text-[#9297A3]">
+                        <input
+                          type="checkbox"
+                          checked={cmd.autoOpenUrl !== false}
+                          onChange={(e) =>
+                            setPlayCommands((prev) =>
+                              prev.map((c, i) =>
+                                i === idx ? { ...c, autoOpenUrl: e.target.checked } : c
+                              )
+                            )
+                          }
+                          className="accent-[#E07A38]"
+                        />
+                        Open URL
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => setPlayCommands((prev) => prev.filter((_, i) => i !== idx))}
+                        aria-label="Remove command"
+                        className="text-[#646975] hover:text-[#E05252] p-1"
+                      >
+                        <X className="w-3.5 h-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Collapsible Env Vars (KEY=VALUE) editor */}
+                  <div className="pt-1 border-t border-white/[0.04]">
+                    <div className="flex items-center justify-between">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedEnvIds((prev) => ({ ...prev, [cmd.id]: !prev[cmd.id] }))
+                        }
+                        className="inline-flex items-center gap-1 text-[11px] text-[#9297A3] hover:text-[#EAECEF]"
+                      >
+                        {envExpanded ? (
+                          <ChevronDown className="w-3 h-3" aria-hidden="true" />
+                        ) : (
+                          <ChevronRight className="w-3 h-3" aria-hidden="true" />
+                        )}
+                        <span>Env Vars{envCount > 0 ? ` (${envCount})` : ''}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => addEnvRow(cmd.id)}
+                        className="text-[11px] text-[#9297A3] hover:text-[#EA8949] inline-flex items-center gap-0.5"
+                      >
+                        <Plus className="w-3 h-3" aria-hidden="true" />
+                        Add Var
+                      </button>
+                    </div>
+
+                    {envExpanded && (
+                      <div className="mt-2 space-y-1.5">
+                        {envRows.length === 0 ? (
+                          <p className="text-[11px] text-[#646975]">
+                            No overrides yet (e.g. PORT=3001). Click Add Var to inject environment variables on RUN.
+                          </p>
+                        ) : (
+                          envRows.map((row) => (
+                            <div key={row.id} className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={row.key}
+                                onChange={(e) => updateEnvRow(cmd.id, row.id, 'key', e.target.value)}
+                                placeholder="KEY (e.g. PORT)"
+                                aria-label="Environment variable key"
+                                className="w-40 h-7 px-2 rounded-[7px] bg-[#111113] font-mono text-[11px] text-[#EAECEF] placeholder:text-[#646975]"
+                              />
+                              <span className="text-[#646975] font-mono text-xs">=</span>
+                              <input
+                                type="text"
+                                value={row.value}
+                                onChange={(e) =>
+                                  updateEnvRow(cmd.id, row.id, 'value', e.target.value)
+                                }
+                                placeholder="VALUE"
+                                aria-label="Environment variable value"
+                                className="flex-1 min-w-0 h-7 px-2 rounded-[7px] bg-[#111113] font-mono text-[11px] text-[#9297A3] placeholder:text-[#646975]"
+                              />
+                              <button
+                                type="button"
+                                onClick={() => removeEnvRow(cmd.id, row.id)}
+                                aria-label="Remove env variable"
+                                className="text-[#646975] hover:text-[#E05252] p-1"
+                              >
+                                <X className="w-3 h-3" aria-hidden="true" />
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </section>
       )}
 
-      {/* Secondary Quick-Launch Actions */}
-      <section className="rounded-lg bg-[#10141B] border border-[#242E3F] p-5 space-y-3">
+      {/* Secondary Actions */}
+      <section className="rounded-[12px] bg-[#202026] p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-slate-100">Secondary Launch Actions</h2>
+              <h2 className="text-sm font-semibold text-[#EAECEF]">Secondary Launch Actions</h2>
               {renderLockChip('secondaryActions')}
             </div>
-            <p className="text-xs text-slate-500">
-              Appears in the split dropdown beside the RUN button (e.g. Open Prod URL, Run Build, Launch .exe).
+            <p className="text-xs text-[#646975]">
+              Appears in the dropdown beside RUN.
             </p>
           </div>
           <button
             type="button"
             onClick={addSecondaryAction}
-            className="h-8 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1"
+            className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
             Add Action
@@ -469,7 +619,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
             {secondaryActions.map((act, idx) => (
               <div
                 key={act.id}
-                className="rounded-md bg-[#0B0E13] border border-[#242E3F] p-2.5 grid grid-cols-1 md:grid-cols-12 gap-2 items-center"
+                className="rounded-[10px] bg-[#19191D] p-2.5 grid grid-cols-1 md:grid-cols-12 gap-2 items-center"
               >
                 <select
                   value={act.kind}
@@ -481,11 +631,17 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                     )
                   }
                   aria-label="Action kind"
-                  className="md:col-span-2 h-8 px-2 rounded bg-[#161C26] border border-[#242E3F] text-xs text-slate-100"
+                  className="md:col-span-2 h-8 px-2 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]"
                 >
-                  <option value="url">URL</option>
-                  <option value="command">Command</option>
-                  <option value="executable">Executable</option>
+                  <option value="url" className="bg-[#19191D]">
+                    URL
+                  </option>
+                  <option value="command" className="bg-[#19191D]">
+                    Command
+                  </option>
+                  <option value="executable" className="bg-[#19191D]">
+                    Executable
+                  </option>
                 </select>
                 <input
                   type="text"
@@ -495,9 +651,9 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                       prev.map((a, i) => (i === idx ? { ...a, label: e.target.value } : a))
                     )
                   }
-                  placeholder="Button label"
+                  placeholder="Label"
                   aria-label="Action label"
-                  className="md:col-span-3 h-8 px-2.5 rounded bg-[#161C26] border border-[#242E3F] text-xs text-slate-100"
+                  className="md:col-span-3 h-8 px-2.5 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]"
                 />
                 <input
                   type="text"
@@ -507,22 +663,16 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                       prev.map((a, i) => (i === idx ? { ...a, target: e.target.value } : a))
                     )
                   }
-                  placeholder={
-                    act.kind === 'url'
-                      ? 'https://...'
-                      : act.kind === 'executable'
-                        ? 'C:\\path\\to\\app.exe'
-                        : 'pnpm build'
-                  }
+                  placeholder="Target command, URL, or .exe"
                   aria-label="Action target"
-                  className="md:col-span-6 h-8 px-2.5 rounded bg-[#161C26] border border-[#242E3F] font-mono text-xs text-slate-200"
+                  className="md:col-span-6 h-8 px-2.5 rounded-[8px] bg-[#111113] font-mono text-xs text-[#EAECEF]"
                 />
                 <div className="md:col-span-1 flex justify-end">
                   <button
                     type="button"
                     onClick={() => setSecondaryActions((prev) => prev.filter((_, i) => i !== idx))}
                     aria-label="Remove action"
-                    className="text-slate-500 hover:text-red-400 p-1"
+                    className="text-[#646975] hover:text-[#E05252] p-1"
                   >
                     <X className="w-3.5 h-3.5" aria-hidden="true" />
                   </button>
@@ -533,15 +683,15 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
         )}
       </section>
 
-      {/* Cover Art, Hero Banner & Accent */}
-      <section className="rounded-lg bg-[#10141B] border border-[#242E3F] p-5 space-y-4">
-        <h2 className="text-sm font-semibold text-slate-100">Artwork & Accent Color</h2>
+      {/* Artwork & Accent */}
+      <section className="rounded-[12px] bg-[#202026] p-4 space-y-4">
+        <h2 className="text-sm font-semibold text-[#EAECEF]">Artwork & Accent</h2>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {(
             [
-              ['cover', 'Library Cover Art (16:10)', coverPreview],
-              ['hero', 'Hero Banner Artwork', heroPreview]
+              ['cover', 'Library Cover Art', coverPreview],
+              ['hero', 'Hero Preview Art', heroPreview]
             ] as const
           ).map(([slot, title, preview]) => (
             <div
@@ -550,11 +700,11 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
               onDrop={handleDropImage(slot)}
               onPaste={handlePasteImage(slot)}
               tabIndex={0}
-              className="rounded-lg bg-[#0B0E13] border border-dashed border-[#334155] p-3 space-y-2.5 focus:border-emerald-500 outline-none"
+              className="rounded-[10px] bg-[#19191D] p-3 space-y-2.5"
             >
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-xs font-medium text-slate-200">{title}</span>
+                  <span className="text-xs font-medium text-[#EAECEF]">{title}</span>
                   {renderLockChip(slot === 'cover' ? 'coverImage' : 'heroImage')}
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -572,7 +722,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                         pushToast(`Updated ${slot} image.`, 'success');
                       }
                     }}
-                    className="h-7 px-2 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-[11px] text-slate-200 flex items-center gap-1"
+                    className="h-7 px-2 rounded-[8px] bg-[#25252C] hover:bg-[#2E2E37] text-[11px] text-[#EAECEF] flex items-center gap-1"
                   >
                     <ImageIcon className="w-3 h-3" aria-hidden="true" />
                     Choose
@@ -584,7 +734,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                         await window.launchdeck.clearProjectImage(project.id, slot);
                         await refreshProjects();
                       }}
-                      className="h-7 px-2 rounded bg-[#161C26] hover:bg-red-950/50 border border-[#242E3F] text-[11px] text-slate-400 hover:text-red-300"
+                      className="h-7 px-2 rounded-[8px] bg-[#25252C] hover:bg-[#E05252]/20 text-[11px] text-[#9297A3] hover:text-[#E05252]"
                     >
                       Clear
                     </button>
@@ -596,11 +746,11 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                 <img
                   src={preview}
                   alt={title}
-                  className="w-full aspect-[16/9] object-cover rounded border border-[#242E3F]"
+                  className="w-full aspect-[16/9] object-cover rounded-[8px]"
                 />
               ) : (
-                <div className="w-full aspect-[16/9] rounded bg-[#10141B] flex items-center justify-center text-center p-4 text-[11px] text-slate-500">
-                  Drop an image here, click and press Ctrl+V to paste, or click Choose.
+                <div className="w-full aspect-[16/9] rounded-[8px] bg-[#111113] flex items-center justify-center text-center p-4 text-[11px] text-[#646975]">
+                  Drop an image here, click and press Ctrl+V, or click Choose.
                 </div>
               )}
             </div>
@@ -609,7 +759,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
 
         <div>
           <div className="flex items-center gap-2 mb-2">
-            <span className="block text-xs text-slate-400">Procedural Cover Accent Color</span>
+            <span className="block text-xs text-[#9297A3]">Procedural Accent Color</span>
             {renderLockChip('accentColor')}
           </div>
           <div className="flex items-center gap-2">
@@ -619,8 +769,8 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
                 type="button"
                 onClick={() => setAccentColor(c)}
                 aria-label={`Select accent ${c}`}
-                className={`w-6 h-6 rounded-md border-2 transition-transform ${
-                  accentColor === c ? 'border-white scale-110' : 'border-transparent'
+                className={`w-6 h-6 rounded-full transition-transform ${
+                  accentColor === c ? 'ring-2 ring-white scale-110' : ''
                 }`}
                 style={{ backgroundColor: c }}
               />
@@ -630,31 +780,31 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
       </section>
 
       {/* Footer Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void handleHide()}
-            className="h-9 px-3 rounded-md bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-300 flex items-center gap-1.5"
+            className="h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#9297A3] hover:text-[#EAECEF] flex items-center gap-1.5"
           >
             <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
-            Hide from Library
+            Hide
           </button>
 
           <button
             type="button"
             onClick={() => void handleDelete()}
-            className="h-9 px-3 rounded-md bg-red-950/40 hover:bg-red-950/70 border border-red-500/40 text-xs text-red-300 flex items-center gap-1.5"
+            className="h-9 px-3 rounded-[10px] bg-[#E05252]/14 hover:bg-[#E05252]/25 text-xs text-[#F9B4B4] flex items-center gap-1.5"
           >
             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-            Remove Project
+            Remove
           </button>
         </div>
 
         <button
           type="submit"
           disabled={saving}
-          className="h-9 px-5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-60"
+          className="h-9 px-5 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-60"
         >
           <Save className="w-3.5 h-3.5" aria-hidden="true" />
           {saving ? 'Saving...' : 'Save Configuration'}

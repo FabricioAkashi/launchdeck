@@ -43,33 +43,33 @@ export const STATUS_META: Record<
 > = {
   idea: {
     label: 'Idea',
-    bg: 'bg-slate-800/80',
-    text: 'text-slate-300',
-    border: 'border-slate-700'
+    bg: 'bg-[#25252C]',
+    text: 'text-[#9297A3]',
+    border: 'border-transparent'
   },
   prototype: {
     label: 'Prototype',
-    bg: 'bg-sky-950/70',
-    text: 'text-sky-300',
-    border: 'border-sky-800/70'
+    bg: 'bg-[#1D2833]',
+    text: 'text-[#7CC4FA]',
+    border: 'border-transparent'
   },
   wip: {
     label: 'WIP',
-    bg: 'bg-amber-950/70',
-    text: 'text-amber-300',
-    border: 'border-amber-800/70'
+    bg: 'bg-[#2E261A]',
+    text: 'text-[#E5A93B]',
+    border: 'border-transparent'
   },
   shipped: {
     label: 'Shipped',
-    bg: 'bg-emerald-950/70',
-    text: 'text-emerald-300',
-    border: 'border-emerald-800/70'
+    bg: 'bg-[#192C25]',
+    text: 'text-[#3FB984]',
+    border: 'border-transparent'
   },
   archived: {
     label: 'Archived',
-    bg: 'bg-zinc-900/90',
-    text: 'text-zinc-400',
-    border: 'border-zinc-700/80'
+    bg: 'bg-[#222227]',
+    text: 'text-[#646975]',
+    border: 'border-transparent'
   }
 };
 
@@ -83,8 +83,8 @@ export const PROMPT_TYPE_META: Record<
   PromptEntryType,
   { label: string; badgeClass: string }
 > = {
-  prompt: { label: 'Prompt', badgeClass: 'bg-emerald-950/80 text-emerald-300 border-emerald-800/70' },
-  spec: { label: 'Spec', badgeClass: 'bg-sky-950/80 text-sky-300 border-sky-800/70' },
-  chat_link: { label: 'Chat Link', badgeClass: 'bg-violet-950/80 text-violet-300 border-violet-800/70' },
-  idea: { label: 'Idea', badgeClass: 'bg-amber-950/80 text-amber-300 border-amber-800/70' }
+  prompt: { label: 'Prompt', badgeClass: 'bg-[#E07A38]/16 text-[#EA8949]' },
+  spec: { label: 'Spec', badgeClass: 'bg-[#25252C] text-[#EAECEF]' },
+  chat_link: { label: 'Chat Link', badgeClass: 'bg-[#272235] text-[#C4B5FD]' },
+  idea: { label: 'Idea', badgeClass: 'bg-[#2E261A] text-[#E5A93B]' }
 };

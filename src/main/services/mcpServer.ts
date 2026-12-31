@@ -22,6 +22,40 @@ import { resolveSafeProjectMediaPath } from './manifestSync';
 import type { ProcessManager } from './processManager';
 
 const MAX_BODY_BYTES = 15 * 1024 * 1024; // Allow base64 PNG uploads up to ~10MB binary
+const ALLOWED_MEDIA_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.gif', '.ico', '.svg']);
+
+class PayloadTooLargeError extends Error {
+  constructor() {
+    super('Request body too large');
+    this.name = 'PayloadTooLargeError';
+  }
+}
+
+function isLoopbackHostHeader(hostHeader: string | undefined): boolean {
+  if (!hostHeader) return true;
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (!trimmed) return true;
+  if (trimmed.startsWith('[')) {
+    const close = trimmed.indexOf(']');
+    if (close === -1) return false;
+    const host = trimmed.slice(1, close);
+    return host === '::1';
+  }
+  const colonIdx = trimmed.indexOf(':');
+  const host = colonIdx === -1 ? trimmed : trimmed.slice(0, colonIdx);
+  return host === '127.0.0.1' || host === 'localhost';
+}
+
+function isLoopbackOriginHeader(originHeader: string | undefined): boolean {
+  if (!originHeader) return true;
+  try {
+    const parsed = new URL(originHeader);
+    const host = parsed.hostname.toLowerCase();
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+  } catch {
+    return false;
+  }
+}
 
 function safeTokenCompare(provided: string, expected: string): boolean {
   const a = Buffer.from(provided, 'utf-8');
@@ -30,20 +64,27 @@ function safeTokenCompare(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
-function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
+function readJsonBody(req: http.IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
     let total = 0;
+    let tooLarge = false;
     req.on('data', (chunk: Buffer) => {
       total += chunk.length;
-      if (total > MAX_BODY_BYTES) {
-        reject(new Error('Request body too large'));
-        req.destroy();
+      if (total > maxBytes) {
+        if (!tooLarge) {
+          tooLarge = true;
+          chunks.length = 0;
+        }
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (tooLarge) {
+        reject(new PayloadTooLargeError());
+        return;
+      }
       const raw = Buffer.concat(chunks).toString('utf-8').trim();
       if (!raw) {
         resolve(undefined);
@@ -64,7 +105,9 @@ export interface McpServerDeps {
   assets: AssetStore;
   processManager: ProcessManager;
   captureScreenshot: (url: string) => Promise<Buffer>;
+  captureFromLivePreview?: (url: string) => Promise<Buffer | null>;
   notifyProjectsChanged: () => void;
+  maxBodyBytes?: number;
 }
 
 export function buildMcpClientSnippet(status: McpServerStatus): {
@@ -189,7 +232,8 @@ export class LaunchdeckMcpServer {
               label: z.string().min(1),
               command: z.string().min(1),
               cwd: z.string().optional(),
-              autoOpenUrl: z.boolean().optional()
+              autoOpenUrl: z.boolean().optional(),
+              env: z.record(z.string()).optional()
             })
           )
           .optional(),
@@ -225,7 +269,8 @@ export class LaunchdeckMcpServer {
             label: c.label,
             command: c.command,
             cwd: c.cwd,
-            autoOpenUrl: c.autoOpenUrl
+            autoOpenUrl: c.autoOpenUrl,
+            env: c.env
           })
         );
         const normalizedSecondary: SecondaryAction[] | undefined =
@@ -262,6 +307,14 @@ export class LaunchdeckMcpServer {
           const synced = this.deps.db.updateProject(created.id, {
             lastAgentSyncAt: new Date().toISOString()
           });
+          this.deps.db.recordAgentSyncEvent({
+            projectId: synced.id,
+            projectName: synced.name,
+            source: 'mcp',
+            action: 'upsert_create',
+            changedFields: ['*'],
+            skippedLockedFields: []
+          });
           this.deps.notifyProjectsChanged();
           return {
             content: [
@@ -289,6 +342,14 @@ export class LaunchdeckMcpServer {
         if (normalizedSecondary !== undefined) patch.secondaryActions = normalizedSecondary;
 
         const result = this.deps.db.mergeAgentProjectUpdate(existing.id, patch);
+        this.deps.db.recordAgentSyncEvent({
+          projectId: result.project.id,
+          projectName: result.project.name,
+          source: 'mcp',
+          action: 'upsert_update',
+          changedFields: result.appliedFields,
+          skippedLockedFields: result.skippedLockedFields
+        });
         this.deps.notifyProjectsChanged();
         return {
           content: [
@@ -340,7 +401,10 @@ export class LaunchdeckMcpServer {
 
         let savedName: string | null = null;
         if (args.captureFromUrl) {
-          const png = await this.deps.captureScreenshot(args.captureFromUrl);
+          const previewPng = this.deps.captureFromLivePreview
+            ? await this.deps.captureFromLivePreview(args.captureFromUrl)
+            : null;
+          const png = previewPng ?? (await this.deps.captureScreenshot(args.captureFromUrl));
           savedName = this.deps.assets.saveBuffer(png, '.png', 'shot');
         } else if (args.base64Png) {
           const clean = args.base64Png.replace(/^data:image\/[a-zA-Z0-9.+-]+;base64,/, '');
@@ -360,8 +424,15 @@ export class LaunchdeckMcpServer {
             ? path.resolve(args.filePath)
             : resolveSafeProjectMediaPath(resolvedRoot, args.filePath);
           const rootPrefix = resolvedRoot.endsWith(path.sep) ? resolvedRoot : `${resolvedRoot}${path.sep}`;
-          if (!candidate || !candidate.startsWith(rootPrefix) || !fs.existsSync(candidate)) {
+          const insideRoot =
+            Boolean(candidate) &&
+            candidate!.toLowerCase().startsWith(rootPrefix.toLowerCase());
+          if (!candidate || !insideRoot || !fs.existsSync(candidate)) {
             throw new Error('filePath must resolve to an existing file inside project.rootPath');
+          }
+          const ext = path.extname(candidate).toLowerCase();
+          if (!ALLOWED_MEDIA_EXTS.has(ext)) {
+            throw new Error(`Unsupported image extension "${ext || '(none)'}".`);
           }
           savedName = this.deps.assets.saveFromFile(candidate, args.target);
         } else {
@@ -388,6 +459,15 @@ export class LaunchdeckMcpServer {
         if (oldHero && oldHero !== oldCover && oldHero !== nextCover && oldHero !== nextHero) {
           this.deps.assets.deleteAsset(oldHero);
         }
+
+        this.deps.db.recordAgentSyncEvent({
+          projectId: result.project.id,
+          projectName: result.project.name,
+          source: 'mcp',
+          action: `set_media:${args.target}`,
+          changedFields: result.appliedFields,
+          skippedLockedFields: result.skippedLockedFields
+        });
 
         this.deps.notifyProjectsChanged();
 
@@ -431,6 +511,14 @@ export class LaunchdeckMcpServer {
         });
 
         this.deps.db.updateProject(project.id, { lastAgentSyncAt: new Date().toISOString() });
+        this.deps.db.recordAgentSyncEvent({
+          projectId: project.id,
+          projectName: project.name,
+          source: 'mcp',
+          action: 'log_session',
+          changedFields: ['sessionNote'],
+          skippedLockedFields: []
+        });
         this.deps.notifyProjectsChanged();
 
         return {
@@ -517,6 +605,14 @@ export class LaunchdeckMcpServer {
   }
 
   private async handleHttpRequest(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    // Enforce loopback Host & Origin headers (defends against DNS rebinding / cross-origin calls)
+    if (!isLoopbackHostHeader(req.headers.host) || !isLoopbackOriginHeader(req.headers.origin)) {
+      res.statusCode = 403;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: 'Forbidden: loopback Host and Origin required.' }));
+      return;
+    }
+
     // Enforce strict Bearer token auth on every endpoint
     const authHeader = req.headers.authorization ?? '';
     const match = authHeader.match(/^Bearer\s+(.+)$/i);
@@ -550,10 +646,26 @@ export class LaunchdeckMcpServer {
       return;
     }
 
+    const maxBytes = this.deps.maxBodyBytes ?? MAX_BODY_BYTES;
+    const declaredLength = Number(req.headers['content-length'] ?? '0');
+    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+      res.statusCode = 413;
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify({ error: 'Payload too large.' }));
+      req.resume();
+      return;
+    }
+
     let body: unknown;
     try {
-      body = await readJsonBody(req);
-    } catch {
+      body = await readJsonBody(req, maxBytes);
+    } catch (err) {
+      if (err instanceof PayloadTooLargeError) {
+        res.statusCode = 413;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ error: 'Payload too large.' }));
+        return;
+      }
       res.statusCode = 400;
       res.setHeader('Content-Type', 'application/json');
       res.end(JSON.stringify({ error: 'Invalid JSON request body.' }));

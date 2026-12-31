@@ -1,5 +1,6 @@
 import type {
   AgentDispatchMode,
+  AgentSyncEvent,
   AppSettings,
   BackupPayload,
   Collection,
@@ -7,11 +8,13 @@ import type {
   CreatePromptInput,
   DetectedProjectConfig,
   DispatchPromptResult,
+  EnvStatusInfo,
   ExternalToolConfig,
   GitStatusInfo,
   LockableProjectField,
   McpServerConfig,
   McpServerStatus,
+  PreviewBounds,
   ProcessLogEntry,
   Project,
   PromptEntry,
@@ -32,6 +35,9 @@ export interface LaunchdeckAPI {
   deleteProject: (id: string) => Promise<void>;
   detectFolder: (folderPath: string) => Promise<DetectedProjectConfig>;
   fetchUrlMetadata: (url: string) => Promise<UrlMetadataResult>;
+  markProjectViewed: (projectId: string) => Promise<Project | null>;
+  checkEnvStatus: (projectId: string) => Promise<EnvStatusInfo>;
+  createEnvFromExample: (projectId: string) => Promise<{ created: boolean; envPath: string | null }>;
 
   // Prompts & Notes Vault
   listPrompts: (projectId: string) => Promise<PromptEntry[]>;
@@ -60,6 +66,19 @@ export interface LaunchdeckAPI {
   getProjectLogs: (projectId: string) => Promise<ProcessLogEntry[]>;
   clearProjectLogs: (projectId: string) => Promise<void>;
   killPortProcess: (port: number) => Promise<{ killed: boolean; message: string }>;
+  extractErrorTail: (projectId: string, maxLines?: number) => Promise<string | null>;
+
+  // Opt-In Live Preview (single-instance WebContentsView)
+  openPreview: (
+    projectId: string,
+    url: string,
+    bounds: PreviewBounds
+  ) => Promise<{ ok: boolean; url: string; error?: string }>;
+  closePreview: () => Promise<void>;
+  setPreviewBounds: (bounds: PreviewBounds) => Promise<void>;
+  setPreviewSuspended: (suspended: boolean) => Promise<void>;
+  reloadPreview: () => Promise<void>;
+  capturePreviewCover: (projectId: string) => Promise<Project>;
 
   // Git
   getGitStatus: (projectId: string) => Promise<GitStatusInfo>;
@@ -82,6 +101,8 @@ export interface LaunchdeckAPI {
   // Settings & Backup
   getSettings: () => Promise<AppSettings>;
   updateSettings: (settings: Partial<AppSettings>) => Promise<AppSettings>;
+  setLaunchAtLogin: (enabled: boolean) => Promise<AppSettings>;
+  listAgentSyncEvents: (limit?: number) => Promise<AgentSyncEvent[]>;
   exportBackup: () => Promise<{ savedPath: string | null }>;
   importBackup: () => Promise<{ imported: boolean; summary?: { projects: number; prompts: number; collections: number } }>;
   getBackupJson: () => Promise<BackupPayload>;

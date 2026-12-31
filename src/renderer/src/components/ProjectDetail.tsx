@@ -1,26 +1,25 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft,
+  AlertTriangle,
   Camera,
-  ChevronDown,
-  Clock,
+  Code2,
   ExternalLink,
   FolderOpen,
   GitBranch,
-  Globe,
   Image as ImageIcon,
-  Play,
-  RefreshCw,
+  Monitor,
+  Radio,
   RotateCw,
-  Square,
+  Send,
+  Smartphone,
   Star,
-  Terminal,
-  AlertTriangle
+  Terminal
 } from 'lucide-react';
-import type { LaunchTarget, Project, SecondaryAction } from '@shared/types';
+import type { AgentDispatchMode, PreviewBounds, Project } from '@shared/types';
 import { useLauncherStore } from '../store/useLauncherStore';
-import { assetUrl, formatPlaytime, formatRelativeDate, KIND_LABEL, STATUS_META } from '../utils/format';
+import { assetUrl, STATUS_META } from '../utils/format';
 import { ProceduralCover } from './ProceduralCover';
+import { ProjectInspector } from './ProjectInspector';
 import { ConfigTab } from './detail/ConfigTab';
 import { LogsTab } from './detail/LogsTab';
 import { OverviewTab } from './detail/OverviewTab';
@@ -31,21 +30,32 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     runningStates,
     gitByProject,
     externalTools,
+    settings,
     activeDetailTab,
     setActiveDetailTab,
-    selectProject,
-    launchProject,
-    stopProject,
-    restartProject,
     toggleFavorite,
     refreshProjects,
-    refreshGitStatus,
+    previewSuspended,
+    pendingPromptDraft,
+    setPendingPromptDraft,
     pushToast
   } = useLauncherStore();
 
-  const [dropdownOpen, setDropdownOpen] = useState(false);
   const [capturing, setCapturing] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [promptText, setPromptText] = useState('');
+  const [dispatchMode, setDispatchMode] = useState<AgentDispatchMode>(settings.defaultDispatchMode);
+  const [sendingPrompt, setSendingPrompt] = useState(false);
+
+  // Opt-in Live Preview (WebContentsView) state — defaults to static Cover (0 MB overhead)
+  const [previewMode, setPreviewMode] = useState<'cover' | 'live'>('cover');
+  const [viewportMode, setViewportMode] = useState<'desktop' | 'mobile'>('desktop');
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const stageScrollRef = useRef<HTMLDivElement>(null);
+  const previewTargetRef = useRef<HTMLDivElement>(null);
+  const promptInputRef = useRef<HTMLTextAreaElement>(null);
+  const rafRef = useRef<number | null>(null);
 
   const running = runningStates[project.id];
   const isRunning = Boolean(running);
@@ -53,16 +63,126 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
   const heroSrc = assetUrl(project.heroImage ?? project.coverImage);
   const liveUrl = running?.detectedUrls[0] ?? project.url;
   const statusMeta = STATUS_META[project.status];
+  const installedTools = externalTools.filter((t) => t.detected && t.commandOrPath);
 
+  // Consume error tail / external prompt drafts into the bottom docked Agent Prompt bar
   useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
-        setDropdownOpen(false);
-      }
+    if (pendingPromptDraft && pendingPromptDraft.projectId === project.id) {
+      setPromptText(pendingPromptDraft.text);
+      setPendingPromptDraft(null);
+      requestAnimationFrame(() => {
+        promptInputRef.current?.focus();
+      });
+    }
+  }, [pendingPromptDraft, project.id, setPendingPromptDraft]);
+
+  // Compute clamped bounds relative to viewport so native WebContentsView never overflows scroll frame
+  const computeClampedBounds = useCallback((): PreviewBounds | null => {
+    const target = previewTargetRef.current;
+    const scroller = stageScrollRef.current;
+    if (!target) return null;
+
+    const rect = target.getBoundingClientRect();
+    const clip = scroller?.getBoundingClientRect();
+
+    const left = clip ? Math.max(rect.left, clip.left) : rect.left;
+    const top = clip ? Math.max(rect.top, clip.top) : rect.top;
+    const right = clip ? Math.min(rect.right, clip.right) : rect.right;
+    const bottom = clip ? Math.min(rect.bottom, clip.bottom) : rect.bottom;
+
+    const width = Math.max(0, Math.round(right - left));
+    const height = Math.max(0, Math.round(bottom - top));
+    return {
+      x: Math.max(0, Math.round(left)),
+      y: Math.max(0, Math.round(top)),
+      width: width < 24 || height < 24 ? 0 : width,
+      height: width < 24 || height < 24 ? 0 : height
     };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
   }, []);
+
+  const syncBoundsSoon = useCallback(() => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const bounds = computeClampedBounds();
+      if (bounds) {
+        void window.launchdeck.setPreviewBounds(bounds);
+      }
+    });
+  }, [computeClampedBounds]);
+
+  // Fall back to Cover automatically if liveUrl disappears
+  useEffect(() => {
+    if (!liveUrl && previewMode === 'live') {
+      setPreviewMode('cover');
+    }
+  }, [liveUrl, previewMode]);
+
+  // Manage single-instance WebContentsView lifecycle strictly on Overview + Live mode
+  useEffect(() => {
+    const shouldShowLive =
+      previewMode === 'live' && activeDetailTab === 'overview' && Boolean(liveUrl);
+
+    if (!shouldShowLive || !liveUrl) {
+      void window.launchdeck.closePreview();
+      setPreviewLoading(false);
+      setPreviewError(null);
+      return;
+    }
+
+    let cancelled = false;
+    setPreviewLoading(true);
+    setPreviewError(null);
+
+    const rafId = requestAnimationFrame(() => {
+      if (cancelled) return;
+      const bounds = computeClampedBounds() ?? { x: 0, y: 0, width: 0, height: 0 };
+      void window.launchdeck.setPreviewSuspended(previewSuspended);
+      void window.launchdeck.openPreview(project.id, liveUrl, bounds).then((res) => {
+        if (cancelled) return;
+        setPreviewLoading(false);
+        if (!res.ok) {
+          setPreviewError(res.error ?? 'Failed to load live preview.');
+        } else {
+          syncBoundsSoon();
+        }
+      });
+    });
+
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      void window.launchdeck.closePreview();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [previewMode, activeDetailTab, project.id, liveUrl]);
+
+  // Observe layout, scroll, window resize, and Desktop/Mobile toggle while Live Preview is active
+  useEffect(() => {
+    if (previewMode !== 'live' || activeDetailTab !== 'overview' || !liveUrl) return;
+
+    syncBoundsSoon();
+    const target = previewTargetRef.current;
+    const scroller = stageScrollRef.current;
+
+    const ro = new ResizeObserver(() => syncBoundsSoon());
+    if (target) ro.observe(target);
+    if (scroller) ro.observe(scroller);
+
+    const onScrollOrResize = () => syncBoundsSoon();
+    scroller?.addEventListener('scroll', onScrollOrResize, { passive: true });
+    window.addEventListener('resize', onScrollOrResize);
+
+    return () => {
+      ro.disconnect();
+      scroller?.removeEventListener('scroll', onScrollOrResize);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [previewMode, activeDetailTab, liveUrl, viewportMode, syncBoundsSoon]);
 
   const handleCaptureScreenshot = async () => {
     if (!liveUrl) {
@@ -71,9 +191,13 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     }
     setCapturing(true);
     try {
-      await window.launchdeck.captureLiveScreenshot(project.id, liveUrl);
+      if (previewMode === 'live' && activeDetailTab === 'overview') {
+        await window.launchdeck.capturePreviewCover(project.id);
+      } else {
+        await window.launchdeck.captureLiveScreenshot(project.id, liveUrl);
+      }
       await refreshProjects();
-      pushToast('Captured live screenshot and updated hero banner.', 'success');
+      pushToast('Captured live screenshot and updated artwork.', 'success');
     } catch (err) {
       pushToast(
         `Screenshot failed: ${err instanceof Error ? err.message : String(err)}`,
@@ -88,19 +212,7 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     const updated = await window.launchdeck.pickAndSaveImage(project.id, 'hero');
     if (updated) {
       await refreshProjects();
-      pushToast('Updated hero artwork.', 'success');
-    }
-  };
-
-  const handleSecondaryAction = async (action: SecondaryAction) => {
-    setDropdownOpen(false);
-    try {
-      await window.launchdeck.runSecondaryAction(project.id, action);
-      if (action.kind === 'command') {
-        setActiveDetailTab('logs');
-      }
-    } catch (err) {
-      pushToast(err instanceof Error ? err.message : String(err), 'error');
+      pushToast('Updated artwork.', 'success');
     }
   };
 
@@ -113,358 +225,70 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     }
   };
 
-  const handleSwitchLaunchTarget = async (nextTarget: LaunchTarget) => {
-    if (nextTarget === project.launchTarget) return;
-    await window.launchdeck.updateProject(project.id, { launchTarget: nextTarget });
-    await refreshProjects();
+  const submitQuickPrompt = async () => {
+    const text = promptText.trim();
+    if (!text || sendingPrompt) return;
+    setSendingPrompt(true);
+    try {
+      const firstLine = text.split('\n').find((l) => l.trim().length > 0)?.trim() ?? text;
+      const title = firstLine.length > 64 ? `${firstLine.slice(0, 61)}...` : firstLine;
+      const entry = await window.launchdeck.createPrompt({
+        projectId: project.id,
+        type: 'prompt',
+        title,
+        content: text
+      });
+      const res = await window.launchdeck.dispatchPrompt(
+        project.id,
+        entry.id,
+        dispatchMode,
+        'antigravity'
+      );
+      setPromptText('');
+      pushToast(res.message, 'success');
+      if (dispatchMode === 'cli_headless') {
+        setActiveDetailTab('logs');
+      }
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setSendingPrompt(false);
+    }
   };
 
-  const effectiveTarget: LaunchTarget =
-    project.kind === 'url' ? 'url' : project.url ? project.launchTarget : 'local';
-  const canSwitchTarget = project.kind !== 'url' && Boolean(project.url);
+  const handleQuickPromptSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitQuickPrompt();
+  };
 
-  const installedTools = externalTools.filter((t) => t.detected && t.commandOrPath);
+  const isMultilinePrompt = promptText.includes('\n');
 
   return (
-    <div className="h-full flex flex-col overflow-hidden">
-      <div className="flex-1 overflow-y-auto">
-        {/* Hero Banner */}
-        <div className="relative h-[260px] w-full bg-[#10141B] overflow-hidden border-b border-[#242E3F]">
-          {heroSrc ? (
-            <img
-              src={heroSrc}
-              alt={`${project.name} hero banner`}
-              fetchPriority="high"
-              className="w-full h-full object-cover"
-            />
-          ) : (
-            <ProceduralCover project={project} variant="hero" className="w-full h-full" />
-          )}
-
-          {/* Scrim for guaranteed WCAG AA text contrast */}
+    <div className="h-full flex flex-col xl:flex-row gap-2.5 overflow-y-auto xl:overflow-hidden ld-enter-stage">
+      {/* Center Floating Stage Card */}
+      <div className="flex-1 min-w-0 min-h-[520px] xl:min-h-0 rounded-[14px] bg-[#19191D] flex flex-col overflow-hidden">
+        {/* Unified Stage Header: Segmented Pill Tabs + Compact Icon Quick-Open Strip */}
+        <div className="px-4 pt-3 pb-2.5 flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-white/[0.055]">
           <div
-            className="absolute inset-0 pointer-events-none"
-            style={{
-              background:
-                'linear-gradient(180deg, rgba(11,14,19,0.45) 0%, rgba(11,14,19,0.68) 55%, rgba(11,14,19,0.97) 100%)'
-            }}
-          />
-
-          {/* Top-left back button & Top-right artwork actions */}
-          <div className="absolute top-4 left-5 right-5 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => selectProject(null)}
-              className="h-8 px-2.5 rounded-md bg-[#0B0E13]/80 hover:bg-[#161C26] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5 transition-colors"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-              Library
-            </button>
-
-            <div className="flex items-center gap-2">
-              {liveUrl && (
-                <button
-                  type="button"
-                  onClick={() => void handleCaptureScreenshot()}
-                  disabled={capturing}
-                  title={`Capture live screenshot from ${liveUrl}`}
-                  className="h-8 px-2.5 rounded-md bg-[#0B0E13]/80 hover:bg-[#161C26] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5 transition-colors disabled:opacity-60"
-                >
-                  <Camera className="w-3.5 h-3.5 text-emerald-400" aria-hidden="true" />
-                  {capturing ? 'Capturing...' : 'Capture Screenshot'}
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => void handleUploadHero()}
-                className="h-8 px-2.5 rounded-md bg-[#0B0E13]/80 hover:bg-[#161C26] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5 transition-colors"
-              >
-                <ImageIcon className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
-                Set Artwork
-              </button>
-
-              <button
-                type="button"
-                onClick={() => void toggleFavorite(project)}
-                aria-label={project.favorite ? 'Remove from favorites' : 'Add to favorites'}
-                className={`h-8 w-8 rounded-md bg-[#0B0E13]/80 hover:bg-[#161C26] border border-[#242E3F] flex items-center justify-center transition-colors ${
-                  project.favorite ? 'text-amber-400' : 'text-slate-400 hover:text-amber-300'
-                }`}
-              >
-                <Star
-                  className={`w-4 h-4 ${project.favorite ? 'fill-current' : ''}`}
-                  aria-hidden="true"
-                />
-              </button>
-            </div>
-          </div>
-
-          {/* Hero Bottom Title & Badges */}
-          <div className="absolute bottom-5 left-6 right-6 flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span
-                className={`px-2 py-0.5 rounded text-[11px] font-medium border ${statusMeta.bg} ${statusMeta.text} ${statusMeta.border}`}
-              >
-                {statusMeta.label}
-              </span>
-              <span className="px-2 py-0.5 rounded text-[11px] font-mono bg-[#161C26]/90 text-slate-300 border border-[#242E3F]">
-                {KIND_LABEL[project.kind]}
-              </span>
-              {project.aiTools.map((tool) => (
-                <span
-                  key={tool}
-                  className="px-2 py-0.5 rounded text-[11px] bg-[#10141B]/90 text-slate-200 border border-[#334155]"
-                >
-                  {tool}
-                </span>
-              ))}
-              {isRunning && (
-                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-mono bg-emerald-950/90 text-emerald-300 border border-emerald-500/50">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-                  RUNNING
-                </span>
-              )}
-            </div>
-
-            <h1 className="text-3xl font-bold text-slate-50 tracking-tight leading-tight">
-              {project.name}
-            </h1>
-          </div>
-        </div>
-
-        {/* Steam-style Action & Stats Bar */}
-        <div className="bg-[#10141B] border-b border-[#242E3F] px-6 py-4">
-          <div className="max-w-[1400px] mx-auto flex flex-wrap items-center justify-between gap-4">
-            {/* Primary Launch Controls */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="relative inline-flex" ref={dropdownRef}>
-                {isRunning ? (
-                  <button
-                    type="button"
-                    onClick={() => void stopProject(project.id)}
-                    className={`h-11 px-6 bg-red-500 hover:bg-red-400 text-white font-bold text-sm tracking-wide flex items-center gap-2 transition-colors ${
-                      project.secondaryActions.length > 0 ? 'rounded-l-md' : 'rounded-md'
-                    }`}
-                  >
-                    <Square className="w-4 h-4 fill-current" aria-hidden="true" />
-                    STOP
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void launchProject(project.id)}
-                    title={effectiveTarget === 'url' && project.url ? `Open ${project.url}` : 'Run local project'}
-                    className={`h-11 px-7 bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-bold text-sm tracking-wide flex items-center gap-2 transition-colors ${
-                      project.secondaryActions.length > 0 ? 'rounded-l-md' : 'rounded-md'
-                    }`}
-                  >
-                    {effectiveTarget === 'url' ? (
-                      <Globe className="w-4 h-4" aria-hidden="true" />
-                    ) : (
-                      <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-                    )}
-                    RUN
-                  </button>
-                )}
-
-                {project.secondaryActions.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => setDropdownOpen((v) => !v)}
-                      aria-label="More launch actions"
-                      aria-expanded={dropdownOpen}
-                      className={`h-11 px-2.5 rounded-r-md border-l flex items-center justify-center transition-colors ${
-                        isRunning
-                          ? 'bg-red-600 hover:bg-red-500 text-white border-red-400/40'
-                          : 'bg-emerald-600 hover:bg-emerald-500 text-[#04130D] border-emerald-950/30'
-                      }`}
-                    >
-                      <ChevronDown className="w-4 h-4" aria-hidden="true" />
-                    </button>
-
-                    {dropdownOpen && (
-                      <div className="absolute left-0 top-full mt-1.5 w-56 rounded-md bg-[#161C26] border border-[#334155] shadow-xl py-1 z-30">
-                        {project.secondaryActions.map((act) => (
-                          <button
-                            key={act.id}
-                            type="button"
-                            onClick={() => void handleSecondaryAction(act)}
-                            className="w-full px-3 py-2 text-left text-xs text-slate-200 hover:bg-[#1C2431] flex items-center justify-between gap-2"
-                          >
-                            <span className="truncate font-medium">{act.label}</span>
-                            <span className="font-mono text-[10px] text-slate-500 uppercase">
-                              {act.kind}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-
-              {canSwitchTarget && !isRunning && (
-                <div
-                  role="group"
-                  aria-label="Run target"
-                  className="h-11 p-1 rounded-md bg-[#0B0E13] border border-[#242E3F] inline-flex items-center gap-0.5 text-xs"
-                >
-                  <button
-                    type="button"
-                    onClick={() => void handleSwitchLaunchTarget('local')}
-                    aria-pressed={effectiveTarget === 'local'}
-                    className={`h-full px-3 rounded flex items-center gap-1.5 transition-colors ${
-                      effectiveTarget === 'local'
-                        ? 'bg-[#1C2431] text-slate-100 font-medium'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
-                    Local
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleSwitchLaunchTarget('url')}
-                    aria-pressed={effectiveTarget === 'url'}
-                    className={`h-full px-3 rounded flex items-center gap-1.5 transition-colors ${
-                      effectiveTarget === 'url'
-                        ? 'bg-[#1C2431] text-sky-300 font-medium'
-                        : 'text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    <Globe className="w-3.5 h-3.5" aria-hidden="true" />
-                    URL
-                  </button>
-                </div>
-              )}
-
-              {isRunning && (
-                <button
-                  type="button"
-                  onClick={() => void restartProject(project.id)}
-                  title="Restart project"
-                  className="h-11 px-3.5 rounded-md bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs font-medium text-slate-200 flex items-center gap-1.5 transition-colors"
-                >
-                  <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Restart
-                </button>
-              )}
-            </div>
-
-            {/* Stats Strip */}
-            <div className="flex flex-wrap items-center gap-6 text-xs">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">Playtime</div>
-                <div className="mt-0.5 font-mono text-slate-200 flex items-center gap-1">
-                  <Clock className="w-3 h-3 text-slate-500" aria-hidden="true" />
-                  {formatPlaytime(project.totalPlaySeconds)}
-                </div>
-              </div>
-
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">Last Played</div>
-                <div className="mt-0.5 font-mono text-slate-200">
-                  {formatRelativeDate(project.lastPlayedAt)}
-                </div>
-              </div>
-
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-500">Launches</div>
-                <div className="mt-0.5 font-mono text-slate-200">{project.launchCount}</div>
-              </div>
-
-              {git?.isRepo && (
-                <div>
-                  <div className="text-[10px] uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                    Git
-                    <button
-                      type="button"
-                      onClick={() => void refreshGitStatus(project.id)}
-                      aria-label="Refresh git status"
-                      className="text-slate-500 hover:text-slate-200"
-                    >
-                      <RefreshCw className="w-2.5 h-2.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                  <div className="mt-0.5 font-mono flex items-center gap-2">
-                    <span className="text-slate-200 inline-flex items-center gap-1">
-                      <GitBranch className="w-3 h-3 text-slate-400" aria-hidden="true" />
-                      {git.branch}
-                    </span>
-                    {git.dirtyCount > 0 ? (
-                      <span className="text-amber-400">{git.dirtyCount} modified</span>
-                    ) : (
-                      <span className="text-emerald-400">clean</span>
-                    )}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Quick-Open Tools Strip */}
-          {(project.rootPath || git?.remoteUrl || project.url) && (
-            <div className="max-w-[1400px] mx-auto mt-3.5 pt-3.5 border-t border-[#242E3F]/80 flex flex-wrap items-center gap-2">
-              <span className="text-[11px] text-slate-500 mr-1">Open in:</span>
-              {project.rootPath &&
-                installedTools.map((tool) => (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    onClick={() => void handleOpenTool(tool.id)}
-                    className="h-7 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5 transition-colors"
-                  >
-                    <Terminal className="w-3 h-3 text-slate-400" aria-hidden="true" />
-                    {tool.name}
-                  </button>
-                ))}
-
-              {project.rootPath && (
-                <button
-                  type="button"
-                  onClick={() => void window.launchdeck.openFolder(project.rootPath!)}
-                  className="h-7 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5 transition-colors"
-                >
-                  <FolderOpen className="w-3 h-3 text-slate-400" aria-hidden="true" />
-                  Explorer
-                </button>
-              )}
-
-              {git?.remoteUrl && (
-                <button
-                  type="button"
-                  onClick={() => void window.launchdeck.openUrl(git.remoteUrl!)}
-                  className="h-7 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5 transition-colors"
-                >
-                  <ExternalLink className="w-3 h-3 text-sky-400" aria-hidden="true" />
-                  GitHub / Remote
-                </button>
-              )}
-
-              {project.url && (
-                <button
-                  type="button"
-                  onClick={() => void window.launchdeck.openUrl(project.url!)}
-                  className="h-7 px-2.5 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5 transition-colors"
-                >
-                  <ExternalLink className="w-3 h-3 text-emerald-400" aria-hidden="true" />
-                  Live URL
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        {/* Section Tabs */}
-        <div className="bg-[#0B0E13] border-b border-[#242E3F] px-6 sticky top-0 z-10">
-          <div className="max-w-[1400px] mx-auto flex items-center gap-1" role="tablist">
+            role="tablist"
+            aria-label="Project sections"
+            className="relative grid grid-cols-4 p-1 rounded-[10px] bg-[#111113] w-[328px]"
+          >
+            {/* Smooth sliding active tab pill */}
+            <div
+              aria-hidden="true"
+              className="absolute top-1 bottom-1 left-1 w-[calc(25%-2px)] rounded-[8px] bg-[#25252C] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none"
+              style={{
+                transform: `translateX(${
+                  ['overview', 'logs', 'prompts', 'config'].indexOf(activeDetailTab) * 100
+                }%)`
+              }}
+            />
             {(
               [
                 ['overview', 'Overview'],
                 ['logs', 'Logs'],
-                ['prompts', 'Prompts & Notes'],
+                ['prompts', 'Prompts'],
                 ['config', 'Config']
               ] as const
             ).map(([tabId, label]) => {
@@ -477,33 +301,400 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveDetailTab(tabId)}
-                  className={`px-4 py-3 text-xs font-medium border-b-2 transition-colors flex items-center gap-2 ${
-                    active
-                      ? 'border-emerald-400 text-slate-100'
-                      : 'border-transparent text-slate-400 hover:text-slate-200'
+                  className={`relative z-10 h-7 px-2 rounded-[8px] text-xs font-medium transition-colors duration-150 flex items-center justify-center gap-1.5 ${
+                    active ? 'text-[#EAECEF]' : 'text-[#9297A3] hover:text-[#EAECEF]'
                   }`}
                 >
                   {label}
                   {tabId === 'logs' && isRunning && !hasConflict && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#3FB984]" aria-hidden="true" />
                   )}
                   {hasConflict && (
-                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400" aria-label="Port conflict" />
+                    <AlertTriangle
+                      className="w-3.5 h-3.5 text-[#E5A93B]"
+                      aria-label="Port conflict"
+                    />
                   )}
                 </button>
               );
             })}
           </div>
+
+          {/* Compact Icon-Only Quick-Open Strip */}
+          <div className="flex items-center gap-1">
+            {project.rootPath &&
+              installedTools.slice(0, 4).map((tool) => {
+                const isTerm = tool.id === 'terminal';
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    onClick={() => void handleOpenTool(tool.id)}
+                    title={`Open in ${tool.name}`}
+                    aria-label={`Open in ${tool.name}`}
+                    className="h-8 px-2.5 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] text-xs flex items-center gap-1.5 transition-colors"
+                  >
+                    {isTerm ? (
+                      <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <Code2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                    <span className="hidden 2xl:inline">{tool.name}</span>
+                  </button>
+                );
+              })}
+
+            {project.rootPath && (
+              <button
+                type="button"
+                onClick={() => void window.launchdeck.openFolder(project.rootPath!)}
+                title="Open Folder in Explorer"
+                aria-label="Open Folder in Explorer"
+                className="h-8 w-8 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors"
+              >
+                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+
+            {git?.remoteUrl && (
+              <button
+                type="button"
+                onClick={() => void window.launchdeck.openUrl(git.remoteUrl!)}
+                title="Open GitHub / Remote"
+                aria-label="Open GitHub / Remote"
+                className="h-8 w-8 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors"
+              >
+                <GitBranch className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+
+            {project.url && (
+              <button
+                type="button"
+                onClick={() => void window.launchdeck.openUrl(project.url!)}
+                title={`Open ${project.url}`}
+                aria-label="Open Live URL"
+                className="h-8 w-8 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors"
+              >
+                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => void toggleFavorite(project)}
+              title={project.favorite ? 'Remove from favorites' : 'Add to favorites'}
+              aria-label={project.favorite ? 'Remove from favorites' : 'Add to favorites'}
+              className={`h-8 w-8 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] flex items-center justify-center transition-colors ${
+                project.favorite ? 'text-[#E5A93B]' : 'text-[#9297A3] hover:text-[#E5A93B]'
+              }`}
+            >
+              <Star
+                className={`w-3.5 h-3.5 ${project.favorite ? 'fill-current' : ''}`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
         </div>
 
-        {/* Active Tab Content */}
-        <div className="max-w-[1400px] mx-auto p-6">
-          {activeDetailTab === 'overview' && <OverviewTab project={project} />}
-          {activeDetailTab === 'logs' && <LogsTab project={project} />}
-          {activeDetailTab === 'prompts' && <PromptsTab project={project} />}
-          {activeDetailTab === 'config' && <ConfigTab project={project} />}
+        {/* Scrollable Stage Content */}
+        <div ref={stageScrollRef} className="flex-1 overflow-y-auto p-4">
+          <div key={activeDetailTab} className="ld-enter-tab space-y-5">
+            {activeDetailTab === 'overview' && (
+              <>
+                {previewMode === 'live' && liveUrl ? (
+                  /* Opt-In Live Preview Frame (single-instance WebContentsView) */
+                  <div className="rounded-[12px] overflow-hidden bg-[#111113] border border-white/[0.06] flex flex-col">
+                    {/* Compact Matte Preview Controls Bar */}
+                    <div className="h-10 px-3 bg-[#151519] border-b border-white/[0.055] flex items-center justify-between gap-2 shrink-0">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        {/* Segmented Cover | Live pill */}
+                        <div
+                          role="group"
+                          aria-label="Preview mode"
+                          className="relative grid grid-cols-2 p-0.5 rounded-[8px] bg-[#111113] w-[112px] shrink-0"
+                        >
+                          <div
+                            aria-hidden="true"
+                            className="absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-[6px] bg-[#25252C] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none"
+                            style={{ transform: 'translateX(100%)' }}
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setPreviewMode('cover')}
+                            className="relative z-10 h-6 text-[11px] font-medium text-[#9297A3] hover:text-[#EAECEF] transition-colors"
+                          >
+                            Cover
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPreviewMode('live')}
+                            className="relative z-10 h-6 text-[11px] font-medium text-[#EAECEF] flex items-center justify-center gap-1"
+                          >
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#3FB984]" aria-hidden="true" />
+                            Live
+                          </button>
+                        </div>
+
+                        <span className="font-mono text-[11px] text-[#9297A3] truncate">
+                          {liveUrl}
+                        </span>
+                      </div>
+
+                      {/* 4 Minimal Icon Controls: Reload, Desktop/Mobile (390px), Snap Cover, Open External */}
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void window.launchdeck.reloadPreview()}
+                          title="Reload preview"
+                          aria-label="Reload preview"
+                          className="h-7 w-7 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors"
+                        >
+                          <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setViewportMode((m) => (m === 'desktop' ? 'mobile' : 'desktop'))
+                          }
+                          title={
+                            viewportMode === 'desktop'
+                              ? 'Switch to Mobile viewport (390px)'
+                              : 'Switch to Desktop viewport'
+                          }
+                          aria-label={
+                            viewportMode === 'desktop'
+                              ? 'Switch to Mobile viewport (390px)'
+                              : 'Switch to Desktop viewport'
+                          }
+                          className={`h-7 px-2 rounded-[7px] text-[11px] flex items-center gap-1 transition-colors ${
+                            viewportMode === 'mobile'
+                              ? 'bg-[#E07A38]/20 text-[#EA8949]'
+                              : 'bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF]'
+                          }`}
+                        >
+                          {viewportMode === 'mobile' ? (
+                            <>
+                              <Smartphone className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span className="font-mono text-[10px]">390px</span>
+                            </>
+                          ) : (
+                            <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={capturing}
+                          onClick={() => void handleCaptureScreenshot()}
+                          title="Snap Cover from Live Preview"
+                          aria-label="Snap Cover from Live Preview"
+                          className="h-7 px-2 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#EAECEF] text-[11px] flex items-center gap-1 transition-colors disabled:opacity-50"
+                        >
+                          <Camera className="w-3.5 h-3.5 text-[#E07A38]" aria-hidden="true" />
+                          <span className="hidden sm:inline">
+                            {capturing ? 'Snapping...' : 'Snap Cover'}
+                          </span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => void window.launchdeck.openUrl(liveUrl)}
+                          title="Open in External Browser"
+                          aria-label="Open in External Browser"
+                          className="h-7 w-7 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors"
+                        >
+                          <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Native WebContentsView Mount Viewport (inset padding + matching 10px border-radius) */}
+                    <div className="relative h-[408px] w-full bg-[#151519] p-1.5 flex items-center justify-center overflow-hidden">
+                      <div
+                        ref={previewTargetRef}
+                        className={
+                          viewportMode === 'mobile'
+                            ? 'w-[390px] max-w-full h-full rounded-[10px] overflow-hidden bg-[#111113] ring-1 ring-white/[0.08]'
+                            : 'w-full h-full rounded-[10px] overflow-hidden bg-[#111113] ring-1 ring-white/[0.06]'
+                        }
+                      />
+
+                      {(previewLoading || previewError || previewSuspended) && (
+                        <div className="absolute inset-1.5 rounded-[10px] flex flex-col items-center justify-center gap-2 bg-[#111113]/92 text-xs text-[#9297A3] pointer-events-none px-6 text-center">
+                          {previewSuspended ? (
+                            <span>Live preview paused while dialog is open.</span>
+                          ) : previewError ? (
+                            <>
+                              <AlertTriangle className="w-4 h-4 text-[#E5A93B]" aria-hidden="true" />
+                              <span className="text-[#EAECEF] font-medium">Preview unavailable</span>
+                              <span className="font-mono text-[11px] text-[#9297A3] max-w-md break-all">
+                                {previewError}
+                              </span>
+                            </>
+                          ) : (
+                            <span>Connecting live preview to {liveUrl}...</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  /* Default Static Framed Hero Preview (0 MB overhead) */
+                  <div className="group relative h-[220px] w-full rounded-[12px] overflow-hidden bg-[#111113]">
+                    {heroSrc ? (
+                      <img
+                        src={heroSrc}
+                        alt={`${project.name} preview`}
+                        fetchPriority="high"
+                        className="w-full h-full object-cover group-hover:scale-[1.02] transition-transform duration-500 ease-out"
+                      />
+                    ) : (
+                      <ProceduralCover project={project} variant="hero" className="w-full h-full" />
+                    )}
+
+                    {/* Deep matte scrim so busy screenshots never bleed behind the title */}
+                    <div
+                      className="absolute inset-0 pointer-events-none"
+                      style={{
+                        background:
+                          'linear-gradient(180deg, rgba(17,17,19,0.22) 0%, rgba(17,17,19,0.52) 52%, rgba(17,17,19,0.95) 100%)'
+                      }}
+                    />
+
+                    {/* Top-Left Segmented Cover | Live Pill (enabled when a URL exists) */}
+                    {liveUrl && (
+                      <div
+                        role="group"
+                        aria-label="Preview mode"
+                        className="absolute top-3 left-3 grid grid-cols-2 p-0.5 rounded-full bg-[#111113]/80 backdrop-blur-sm border border-white/[0.08] w-[116px]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMode('cover')}
+                          className="h-6 rounded-full bg-[#25252C] text-[11px] font-medium text-[#EAECEF]"
+                        >
+                          Cover
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMode('live')}
+                          title={`Open interactive live preview (${liveUrl})`}
+                          className="h-6 rounded-full text-[11px] font-medium text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center gap-1 transition-colors"
+                        >
+                          <Radio className="w-2.5 h-2.5 text-[#3FB984]" aria-hidden="true" />
+                          Live
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Tucked Top-Right Capture & Artwork Controls */}
+                    <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                      {liveUrl && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCaptureScreenshot()}
+                          disabled={capturing}
+                          title={`Capture live screenshot from ${liveUrl}`}
+                          className="h-7 px-2.5 rounded-full bg-[#111113]/75 hover:bg-[#19191D]/90 backdrop-blur-sm text-[11px] text-[#EAECEF] flex items-center gap-1.5 transition-colors disabled:opacity-50"
+                        >
+                          <Camera className="w-3 h-3 text-[#E07A38]" aria-hidden="true" />
+                          {capturing ? 'Capturing...' : 'Capture'}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void handleUploadHero()}
+                        className="h-7 px-2.5 rounded-full bg-[#111113]/75 hover:bg-[#19191D]/90 backdrop-blur-sm text-[11px] text-[#EAECEF] flex items-center gap-1.5 transition-colors"
+                      >
+                        <ImageIcon className="w-3 h-3 text-[#9297A3]" aria-hidden="true" />
+                        Artwork
+                      </button>
+                    </div>
+
+                    {/* Bottom-Left Title & Subtle Status Pills */}
+                    <div className="absolute bottom-4 left-5 right-5 flex flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[11px] font-medium ${statusMeta.bg} ${statusMeta.text}`}
+                        >
+                          {statusMeta.label}
+                        </span>
+                        {isRunning && (
+                          <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-mono bg-[#192C25] text-[#3FB984]">
+                            <span className="w-1.5 h-1.5 rounded-full bg-[#3FB984]" aria-hidden="true" />
+                            Running
+                          </span>
+                        )}
+                      </div>
+                      <h1 className="text-2xl font-semibold text-[#EAECEF] tracking-tight leading-tight">
+                        {project.name}
+                      </h1>
+                    </div>
+                  </div>
+                )}
+
+                <OverviewTab project={project} />
+              </>
+            )}
+
+            {activeDetailTab === 'logs' && <LogsTab project={project} />}
+            {activeDetailTab === 'prompts' && <PromptsTab project={project} />}
+            {activeDetailTab === 'config' && <ConfigTab project={project} />}
+          </div>
         </div>
+
+        {/* Bottom Docked Agent Prompt Bar */}
+        <form
+          onSubmit={handleQuickPromptSubmit}
+          className="shrink-0 p-3 pt-2.5 border-t border-white/[0.055] bg-[#19191D]"
+        >
+          <div className="rounded-[12px] bg-[#25252C] p-1.5 pl-3 flex items-end gap-2">
+            <textarea
+              ref={promptInputRef}
+              rows={isMultilinePrompt ? 4 : 1}
+              value={promptText}
+              onChange={(e) => setPromptText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && (!isMultilinePrompt || e.ctrlKey || e.metaKey)) {
+                  e.preventDefault();
+                  void submitQuickPrompt();
+                }
+              }}
+              placeholder={`Send a prompt to Antigravity for ${project.name}...`}
+              aria-label={`Send a prompt to Antigravity for ${project.name}`}
+              className={`flex-1 min-w-0 bg-transparent text-[13px] text-[#EAECEF] placeholder:text-[#646975] outline-none resize-none leading-5 py-1.5 ${
+                isMultilinePrompt ? 'font-mono text-xs max-h-36 overflow-y-auto' : 'overflow-hidden'
+              }`}
+            />
+
+            <select
+              value={dispatchMode}
+              onChange={(e) => setDispatchMode(e.target.value as AgentDispatchMode)}
+              aria-label="Prompt dispatch mode"
+              className="h-8 px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3] hover:text-[#EAECEF] shrink-0"
+            >
+              <option value="clipboard_focus">Antigravity</option>
+              <option value="mcp_queue">Queue MCP</option>
+              <option value="cli_terminal">Terminal</option>
+              <option value="cli_headless">Headless</option>
+            </select>
+
+            <button
+              type="submit"
+              disabled={sendingPrompt || !promptText.trim()}
+              className="ld-press h-8 px-3.5 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-40 shrink-0"
+            >
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              Send
+            </button>
+          </div>
+        </form>
       </div>
+
+      {/* Right Floating Inspector Rail */}
+      <ProjectInspector project={project} />
     </div>
   );
 };

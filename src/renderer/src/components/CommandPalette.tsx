@@ -50,9 +50,9 @@ export const CommandPalette: React.FC = () => {
         subtitle: p.description || p.rootPath || p.url || undefined,
         badge: isRunning ? 'RUNNING' : p.status.toUpperCase(),
         icon: isRunning ? (
-          <span className="w-2 h-2 rounded-full bg-emerald-400" />
+          <span className="w-2 h-2 rounded-full bg-[#3FB984]" />
         ) : (
-          <Play className="w-3.5 h-3.5 text-slate-400" />
+          <Play className="w-3.5 h-3.5 text-[#9297A3]" />
         ),
         run: () => {
           selectProject(p.id);
@@ -65,9 +65,9 @@ export const CommandPalette: React.FC = () => {
         label: isRunning ? `Stop ${p.name}` : `Run ${p.name}`,
         subtitle: isRunning ? 'Terminate running process tree' : 'Launch primary target',
         icon: isRunning ? (
-          <Square className="w-3.5 h-3.5 text-red-400 fill-current" />
+          <Square className="w-3.5 h-3.5 text-[#E05252] fill-current" />
         ) : (
-          <Play className="w-3.5 h-3.5 text-emerald-400 fill-current" />
+          <Play className="w-3.5 h-3.5 text-[#E07A38] fill-current" />
         ),
         run: () => {
           if (isRunning) void stopProject(p.id);
@@ -81,7 +81,7 @@ export const CommandPalette: React.FC = () => {
       {
         id: 'go-home',
         label: 'Go to Library Home',
-        icon: <Home className="w-3.5 h-3.5 text-slate-400" />,
+        icon: <Home className="w-3.5 h-3.5 text-[#9297A3]" />,
         run: () => {
           selectProject(null);
           setCommandPaletteOpen(false);
@@ -90,7 +90,7 @@ export const CommandPalette: React.FC = () => {
       {
         id: 'add-project',
         label: 'Add New Project',
-        icon: <Plus className="w-3.5 h-3.5 text-emerald-400" />,
+        icon: <Plus className="w-3.5 h-3.5 text-[#E07A38]" />,
         run: () => {
           setCommandPaletteOpen(false);
           setAddModalOpen(true);
@@ -99,7 +99,7 @@ export const CommandPalette: React.FC = () => {
       {
         id: 'rescan',
         label: 'Rescan Watched Folders',
-        icon: <RefreshCw className="w-3.5 h-3.5 text-slate-400" />,
+        icon: <RefreshCw className="w-3.5 h-3.5 text-[#9297A3]" />,
         run: () => {
           setCommandPaletteOpen(false);
           void rescanFolders();
@@ -108,7 +108,7 @@ export const CommandPalette: React.FC = () => {
       {
         id: 'settings',
         label: 'Open Launchdeck Settings',
-        icon: <Settings className="w-3.5 h-3.5 text-slate-400" />,
+        icon: <Settings className="w-3.5 h-3.5 text-[#9297A3]" />,
         run: () => {
           setCommandPaletteOpen(false);
           setSettingsModalOpen(true);
@@ -157,7 +157,7 @@ export const CommandPalette: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/65 flex items-start justify-center pt-[14vh] p-4"
+      className="ld-enter-backdrop fixed inset-0 z-50 bg-black/70 backdrop-blur-[2px] flex items-start justify-center pt-[14vh] p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Quick Launcher Command Palette"
@@ -165,9 +165,9 @@ export const CommandPalette: React.FC = () => {
         if (e.target === e.currentTarget) setCommandPaletteOpen(false);
       }}
     >
-      <div className="w-full max-w-lg rounded-xl bg-[#10141B] border border-[#334155] shadow-2xl overflow-hidden">
-        <div className="px-3.5 py-2.5 border-b border-[#242E3F] flex items-center gap-2.5">
-          <Search className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
+      <div className="ld-enter-modal w-full max-w-lg rounded-[16px] bg-[#19191D] border border-white/[0.06] shadow-2xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-white/[0.055] flex items-center gap-2.5">
+          <Search className="w-4 h-4 text-[#646975] shrink-0" aria-hidden="true" />
           <input
             type="text"
             autoFocus
@@ -175,16 +175,16 @@ export const CommandPalette: React.FC = () => {
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
             placeholder="Search projects, run/stop, or trigger actions..."
-            className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 outline-none"
+            className="flex-1 bg-transparent text-sm text-[#EAECEF] placeholder:text-[#646975] outline-none"
           />
-          <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#161C26] border border-[#242E3F] text-slate-500">
+          <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#25252C] text-[#9297A3]">
             ESC
           </kbd>
         </div>
 
-        <ul className="max-h-80 overflow-y-auto py-1.5">
+        <ul className="max-h-80 overflow-y-auto p-1.5 space-y-0.5">
           {items.length === 0 ? (
-            <li className="px-4 py-8 text-center text-xs text-slate-500">
+            <li className="px-4 py-8 text-center text-xs text-[#646975]">
               No matching projects or commands.
             </li>
           ) : (
@@ -194,8 +194,8 @@ export const CommandPalette: React.FC = () => {
                   type="button"
                   onMouseEnter={() => setActiveIndex(idx)}
                   onClick={item.run}
-                  className={`w-full px-3.5 py-2 flex items-center justify-between gap-3 text-left transition-colors ${
-                    idx === activeIndex ? 'bg-[#1C2431] text-slate-50' : 'text-slate-300'
+                  className={`w-full px-3 py-2 rounded-[10px] flex items-center justify-between gap-3 text-left transition-colors ${
+                    idx === activeIndex ? 'bg-[#25252C] text-[#EAECEF]' : 'text-[#9297A3]'
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -205,12 +205,12 @@ export const CommandPalette: React.FC = () => {
                     <div className="min-w-0">
                       <div className="text-xs font-medium truncate">{item.label}</div>
                       {item.subtitle && (
-                        <div className="text-[11px] text-slate-500 truncate">{item.subtitle}</div>
+                        <div className="text-[11px] text-[#646975] truncate">{item.subtitle}</div>
                       )}
                     </div>
                   </div>
                   {item.badge && (
-                    <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#0B0E13] border border-[#242E3F] text-slate-400 shrink-0">
+                    <span className="font-mono text-[10px] px-2 py-0.5 rounded-full bg-[#111113] text-[#9297A3] shrink-0">
                       {item.badge}
                     </span>
                   )}

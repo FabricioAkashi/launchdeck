@@ -55,6 +55,9 @@ export const AddProjectModal: React.FC = () => {
       setDetected(info);
       setName(info.name);
       setDescription(info.description);
+      if (info.aiTools.length > 0 && !aiTool.trim()) {
+        setAiTool(info.aiTools[0]);
+      }
       if (info.kind === 'executable' && info.executablePath) {
         setMode('executable');
         setExecutablePath(info.executablePath);
@@ -63,7 +66,7 @@ export const AddProjectModal: React.FC = () => {
         setCommand(info.playCommands[0]?.command ?? '');
       }
     } catch {
-      // Fallback gracefully if detection fails
+      // Fallback gracefully
     }
   };
 
@@ -134,7 +137,7 @@ export const AddProjectModal: React.FC = () => {
         playCommands,
         secondaryActions: detected?.secondaryActions ?? [],
         techStack: detected?.techStack ?? [],
-        aiTools: aiTool.trim() ? [aiTool.trim()] : [],
+        aiTools: aiTool.trim() ? [aiTool.trim()] : detected?.aiTools ?? [],
         coverImage: detected?.detectedCoverPath ?? null,
         accentColor: detected?.accentColor
       });
@@ -143,7 +146,7 @@ export const AddProjectModal: React.FC = () => {
         try {
           await window.launchdeck.saveImageFromUrl(created.id, 'cover', ogImageUrl);
         } catch {
-          // Non-fatal if remote OG image fails to download
+          // Non-fatal
         }
       }
 
@@ -161,7 +164,7 @@ export const AddProjectModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4"
+      className="ld-enter-backdrop fixed inset-0 z-50 bg-black/75 backdrop-blur-[2px] flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="add-project-title"
@@ -169,16 +172,16 @@ export const AddProjectModal: React.FC = () => {
         if (e.target === e.currentTarget) setAddModalOpen(false);
       }}
     >
-      <div className="w-full max-w-xl rounded-xl bg-[#10141B] border border-[#242E3F] shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-[#242E3F] flex items-center justify-between">
-          <h2 id="add-project-title" className="text-base font-semibold text-slate-100">
+      <div className="ld-enter-modal w-full max-w-xl rounded-[16px] bg-[#19191D] border border-white/[0.06] shadow-2xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-white/[0.055] flex items-center justify-between">
+          <h2 id="add-project-title" className="text-base font-semibold text-[#EAECEF]">
             Add Project
           </h2>
           <button
             type="button"
             onClick={() => setAddModalOpen(false)}
             aria-label="Close modal"
-            className="text-slate-400 hover:text-slate-100 p-1 rounded hover:bg-[#1C2431]"
+            className="text-[#9297A3] hover:text-[#EAECEF] p-1 rounded-[8px] hover:bg-[#25252C]"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
@@ -186,7 +189,7 @@ export const AddProjectModal: React.FC = () => {
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           {/* Kind Tabs */}
-          <div className="grid grid-cols-3 gap-2">
+          <div className="grid grid-cols-3 gap-1.5 p-1 rounded-[12px] bg-[#111113]">
             {(
               [
                 ['code', 'Local Folder', Terminal],
@@ -198,10 +201,10 @@ export const AddProjectModal: React.FC = () => {
                 key={k}
                 type="button"
                 onClick={() => setMode(k)}
-                className={`h-10 rounded-md border text-xs font-medium flex items-center justify-center gap-2 transition-colors ${
+                className={`h-9 rounded-[9px] text-xs font-medium flex items-center justify-center gap-2 transition-colors ${
                   mode === k
-                    ? 'bg-[#1C2431] text-emerald-300 border-emerald-500/50'
-                    : 'bg-[#0B0E13] text-slate-400 border-[#242E3F] hover:text-slate-200'
+                    ? 'bg-[#25252C] text-[#EAECEF]'
+                    : 'text-[#9297A3] hover:text-[#EAECEF]'
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" aria-hidden="true" />
@@ -210,11 +213,10 @@ export const AddProjectModal: React.FC = () => {
             ))}
           </div>
 
-          {/* Mode-specific Target */}
           {mode === 'code' && (
             <div className="space-y-3">
               <div>
-                <label htmlFor="add-folder" className="block text-xs text-slate-400 mb-1">
+                <label htmlFor="add-folder" className="block text-xs text-[#9297A3] mb-1">
                   Project Folder
                 </label>
                 <div className="flex gap-2">
@@ -224,12 +226,12 @@ export const AddProjectModal: React.FC = () => {
                     value={rootPath}
                     onChange={(e) => setRootPath(e.target.value)}
                     placeholder="Select a project folder to auto-detect..."
-                    className="flex-1 h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] font-mono text-xs text-slate-200 outline-none focus:border-emerald-500"
+                    className="flex-1 h-9 px-3 rounded-[10px] bg-[#25252C] font-mono text-xs text-[#EAECEF] placeholder:text-[#646975]"
                   />
                   <button
                     type="button"
                     onClick={() => void handlePickFolder()}
-                    className="h-9 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5"
+                    className="h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"
                   >
                     <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
                     Browse
@@ -238,8 +240,8 @@ export const AddProjectModal: React.FC = () => {
               </div>
 
               <div>
-                <label htmlFor="add-cmd" className="block text-xs text-slate-400 mb-1">
-                  Primary Play Command
+                <label htmlFor="add-cmd" className="block text-xs text-[#9297A3] mb-1">
+                  Primary Run Command
                 </label>
                 <input
                   id="add-cmd"
@@ -247,10 +249,10 @@ export const AddProjectModal: React.FC = () => {
                   value={command}
                   onChange={(e) => setCommand(e.target.value)}
                   placeholder="pnpm dev, npm run dev, python main.py..."
-                  className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] font-mono text-xs text-emerald-300 outline-none focus:border-emerald-500"
+                  className="w-full h-9 px-3 rounded-[10px] bg-[#25252C] font-mono text-xs text-[#EA8949] placeholder:text-[#646975]"
                 />
                 {detected && detected.playCommands.length > 1 && (
-                  <p className="mt-1 text-[11px] text-emerald-400">
+                  <p className="mt-1 text-[11px] text-[#3FB984]">
                     Auto-detected {detected.playCommands.length} concurrent processes (
                     {detected.playCommands.map((c) => c.label).join(' + ')}).
                   </p>
@@ -261,7 +263,7 @@ export const AddProjectModal: React.FC = () => {
 
           {mode === 'executable' && (
             <div>
-              <label htmlFor="add-exe" className="block text-xs text-slate-400 mb-1">
+              <label htmlFor="add-exe" className="block text-xs text-[#9297A3] mb-1">
                 Executable File (.exe)
               </label>
               <div className="flex gap-2">
@@ -271,12 +273,12 @@ export const AddProjectModal: React.FC = () => {
                   value={executablePath}
                   onChange={(e) => setExecutablePath(e.target.value)}
                   placeholder="C:\path\to\my-game.exe"
-                  className="flex-1 h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] font-mono text-xs text-slate-200 outline-none focus:border-emerald-500"
+                  className="flex-1 h-9 px-3 rounded-[10px] bg-[#25252C] font-mono text-xs text-[#EAECEF] placeholder:text-[#646975]"
                 />
                 <button
                   type="button"
                   onClick={() => void handlePickExe()}
-                  className="h-9 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200"
+                  className="h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF]"
                 >
                   Browse
                 </button>
@@ -286,7 +288,7 @@ export const AddProjectModal: React.FC = () => {
 
           {mode === 'url' && (
             <div>
-              <label htmlFor="add-url" className="block text-xs text-slate-400 mb-1">
+              <label htmlFor="add-url" className="block text-xs text-[#9297A3] mb-1">
                 Hosted App URL
               </label>
               <div className="flex gap-2">
@@ -296,13 +298,13 @@ export const AddProjectModal: React.FC = () => {
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
                   placeholder="https://my-project.vercel.app"
-                  className="flex-1 h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] font-mono text-xs text-sky-300 outline-none focus:border-emerald-500"
+                  className="flex-1 h-9 px-3 rounded-[10px] bg-[#25252C] font-mono text-xs text-[#EAECEF] placeholder:text-[#646975]"
                 />
                 <button
                   type="button"
                   onClick={() => void handleFetchUrlMeta()}
                   disabled={fetchingMeta || !url.trim()}
-                  className="h-9 px-3 rounded bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-200 flex items-center gap-1.5 disabled:opacity-50"
+                  className="h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5 disabled:opacity-50"
                 >
                   {fetchingMeta && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                   Fetch Info
@@ -311,10 +313,9 @@ export const AddProjectModal: React.FC = () => {
             </div>
           )}
 
-          {/* Common Metadata */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label htmlFor="add-name" className="block text-xs text-slate-400 mb-1">
+              <label htmlFor="add-name" className="block text-xs text-[#9297A3] mb-1">
                 Project Name
               </label>
               <input
@@ -324,31 +325,41 @@ export const AddProjectModal: React.FC = () => {
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 placeholder="My AI Project"
-                className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-sm text-slate-100 outline-none focus:border-emerald-500"
+                className="w-full h-9 px-3 rounded-[10px] bg-[#25252C] text-sm text-[#EAECEF] placeholder:text-[#646975]"
               />
             </div>
 
             <div>
-              <label htmlFor="add-status" className="block text-xs text-slate-400 mb-1">
+              <label htmlFor="add-status" className="block text-xs text-[#9297A3] mb-1">
                 Status
               </label>
               <select
                 id="add-status"
                 value={status}
                 onChange={(e) => setStatus(e.target.value as ProjectStatus)}
-                className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-sm text-slate-100 outline-none focus:border-emerald-500"
+                className="w-full h-9 px-3 rounded-[10px] bg-[#25252C] text-sm text-[#EAECEF]"
               >
-                <option value="idea">Idea</option>
-                <option value="prototype">Prototype</option>
-                <option value="wip">WIP</option>
-                <option value="shipped">Shipped</option>
-                <option value="archived">Archived</option>
+                <option value="idea" className="bg-[#19191D]">
+                  Idea
+                </option>
+                <option value="prototype" className="bg-[#19191D]">
+                  Prototype
+                </option>
+                <option value="wip" className="bg-[#19191D]">
+                  WIP
+                </option>
+                <option value="shipped" className="bg-[#19191D]">
+                  Shipped
+                </option>
+                <option value="archived" className="bg-[#19191D]">
+                  Archived
+                </option>
               </select>
             </div>
           </div>
 
           <div>
-            <label htmlFor="add-ai" className="block text-xs text-slate-400 mb-1">
+            <label htmlFor="add-ai" className="block text-xs text-[#9297A3] mb-1">
               Built With AI Tool (optional)
             </label>
             <input
@@ -357,12 +368,12 @@ export const AddProjectModal: React.FC = () => {
               value={aiTool}
               onChange={(e) => setAiTool(e.target.value)}
               placeholder="e.g. Antigravity, Claude Code, Cursor, Lovable"
-              className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-xs text-slate-200 outline-none focus:border-emerald-500"
+              className="w-full h-9 px-3 rounded-[10px] bg-[#25252C] text-xs text-[#EAECEF] placeholder:text-[#646975]"
             />
           </div>
 
           <div>
-            <label htmlFor="add-desc" className="block text-xs text-slate-400 mb-1">
+            <label htmlFor="add-desc" className="block text-xs text-[#9297A3] mb-1">
               Short Description (optional)
             </label>
             <input
@@ -371,22 +382,22 @@ export const AddProjectModal: React.FC = () => {
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="One-line summary of what this project does"
-              className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-xs text-slate-200 outline-none focus:border-emerald-500"
+              className="w-full h-9 px-3 rounded-[10px] bg-[#25252C] text-xs text-[#EAECEF] placeholder:text-[#646975]"
             />
           </div>
 
-          <div className="flex items-center justify-end gap-2 pt-3 border-t border-[#242E3F]">
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-white/[0.055]">
             <button
               type="button"
               onClick={() => setAddModalOpen(false)}
-              className="h-9 px-4 rounded-md bg-[#161C26] hover:bg-[#1C2431] border border-[#242E3F] text-xs text-slate-300"
+              className="h-9 px-4 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#9297A3] hover:text-[#EAECEF]"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={submitting}
-              className="h-9 px-5 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-semibold text-xs disabled:opacity-60"
+              className="h-9 px-5 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs disabled:opacity-60"
             >
               {submitting ? 'Adding...' : 'Add to Library'}
             </button>
