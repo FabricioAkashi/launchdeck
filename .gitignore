@@ -4,6 +4,7 @@ dist/
 release/
 *.db
 *.db.tmp
+*.tsbuildinfo
 .env
 .env.*
 *.log
