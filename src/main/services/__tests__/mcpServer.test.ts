@@ -117,7 +117,7 @@ describe('LaunchdeckMcpServer', () => {
       expect(db.getProject(projectId)?.name).toBe('MCP Agent App');
       expect(db.getProject(projectId)?.status).toBe('shipped');
 
-      // 4. Set media via base64Png
+      // 4. Set media via base64Png & verify replacement deletes orphan file
       const tinyPng = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]).toString('base64');
       const mediaRes = await callMcpTool(status.url, token, 'launchdeck_set_media', {
         projectId,
@@ -127,7 +127,28 @@ describe('LaunchdeckMcpServer', () => {
       expect(mediaRes.status).toBe(200);
       const mediaPayload = JSON.parse(mediaRes.json.result.content[0].text);
       expect(mediaPayload.updated).toBe(true);
-      expect(fs.existsSync(path.join(assets.getCoversDir(), mediaPayload.filename))).toBe(true);
+      const firstFile = path.join(assets.getCoversDir(), mediaPayload.filename);
+      expect(fs.existsSync(firstFile)).toBe(true);
+
+      // Verify launchdeck_list_projects reports hasCoverImage: true
+      const listRes = await callMcpTool(status.url, token, 'launchdeck_list_projects');
+      const listPayload = JSON.parse(listRes.json.result.content[0].text);
+      expect(listPayload.projects[0].hasCoverImage).toBe(true);
+
+      // Replace hero & cover with new PNGs -> old cover file is removed from disk
+      await callMcpTool(status.url, token, 'launchdeck_set_media', {
+        projectId,
+        target: 'hero',
+        base64Png: tinyPng
+      });
+      const mediaRes2 = await callMcpTool(status.url, token, 'launchdeck_set_media', {
+        projectId,
+        target: 'cover',
+        base64Png: tinyPng
+      });
+      const mediaPayload2 = JSON.parse(mediaRes2.json.result.content[0].text);
+      expect(fs.existsSync(path.join(assets.getCoversDir(), mediaPayload2.filename))).toBe(true);
+      expect(fs.existsSync(firstFile)).toBe(false);
 
       // 5. Log session note
       const logRes = await callMcpTool(status.url, token, 'launchdeck_log_session', {

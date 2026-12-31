@@ -1,5 +1,5 @@
 import React from 'react';
-import { Clock, ExternalLink, Play, Square, Star } from 'lucide-react';
+import { Clock, Globe, Play, Square, Star } from 'lucide-react';
 import type { Project, RunningProjectState } from '@shared/types';
 import { assetUrl, formatPlaytime, formatRelativeDate, STATUS_META } from '../utils/format';
 import { ProceduralCover } from './ProceduralCover';
@@ -103,15 +103,15 @@ export const ProjectCard: React.FC<ProjectCardProps> = ({
                 e.stopPropagation();
                 onLaunch();
               }}
-              aria-label={project.kind === 'url' ? `Open ${project.name}` : `Play ${project.name}`}
+              aria-label={`Run ${project.name}`}
               className="h-8 px-3 rounded-md bg-emerald-500 hover:bg-emerald-400 text-[#04130D] text-xs font-semibold flex items-center gap-1.5 shadow-md"
             >
-              {project.kind === 'url' ? (
-                <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+              {project.kind === 'url' || project.launchTarget === 'url' ? (
+                <Globe className="w-3.5 h-3.5" aria-hidden="true" />
               ) : (
                 <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
               )}
-              {project.kind === 'url' ? 'Open' : 'Play'}
+              Run
             </button>
           )}
         </div>

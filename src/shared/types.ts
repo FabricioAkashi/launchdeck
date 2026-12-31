@@ -1,5 +1,7 @@
 export type ProjectKind = 'code' | 'executable' | 'url';
 
+export type LaunchTarget = 'local' | 'url';
+
 export type ProjectStatus = 'idea' | 'prototype' | 'wip' | 'shipped' | 'archived';
 
 export type PromptEntryType = 'prompt' | 'spec' | 'chat_link' | 'idea';
@@ -49,6 +51,7 @@ export interface Project {
   rootPath: string | null;
   executablePath: string | null;
   url: string | null;
+  launchTarget: LaunchTarget;
   playCommands: PlayCommand[];
   secondaryActions: SecondaryAction[];
   aiTools: string[];
@@ -77,6 +80,7 @@ export type CreateProjectInput = {
   rootPath?: string | null;
   executablePath?: string | null;
   url?: string | null;
+  launchTarget?: LaunchTarget;
   playCommands?: PlayCommand[];
   secondaryActions?: SecondaryAction[];
   aiTools?: string[];

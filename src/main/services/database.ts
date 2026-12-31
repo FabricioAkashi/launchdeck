@@ -10,6 +10,7 @@ import {
   type Collection,
   type CreateProjectInput,
   type CreatePromptInput,
+  type LaunchTarget,
   type LockableProjectField,
   type McpServerConfig,
   type PlayCommand,
@@ -156,6 +157,7 @@ export class LaunchdeckDatabase {
         root_path TEXT,
         executable_path TEXT,
         url TEXT,
+        launch_target TEXT NOT NULL DEFAULT 'local',
         play_commands TEXT NOT NULL DEFAULT '[]',
         secondary_actions TEXT NOT NULL DEFAULT '[]',
         ai_tools TEXT NOT NULL DEFAULT '[]',
@@ -248,6 +250,7 @@ export class LaunchdeckDatabase {
     };
 
     ensureColumns('projects', [
+      { name: 'launch_target', ddl: "launch_target TEXT NOT NULL DEFAULT 'local'" },
       { name: 'locked_fields', ddl: "locked_fields TEXT NOT NULL DEFAULT '[]'" },
       { name: 'manifest_hash', ddl: 'manifest_hash TEXT' },
       { name: 'last_agent_sync_at', ddl: 'last_agent_sync_at TEXT' }
@@ -386,6 +389,7 @@ export class LaunchdeckDatabase {
       rootPath: row.root_path ? String(row.root_path) : null,
       executablePath: row.executable_path ? String(row.executable_path) : null,
       url: row.url ? String(row.url) : null,
+      launchTarget: (row.launch_target === 'url' || row.kind === 'url' ? 'url' : 'local') as LaunchTarget,
       playCommands: parseJsonArray<PlayCommand>(row.play_commands),
       secondaryActions: parseJsonArray<SecondaryAction>(row.secondary_actions),
       aiTools: parseJsonArray<string>(row.ai_tools),
@@ -449,14 +453,16 @@ export class LaunchdeckDatabase {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
     const accent = input.accentColor ?? pickDeterministicAccent(input.name);
+    const launchTarget: LaunchTarget =
+      input.launchTarget ?? (input.kind === 'url' ? 'url' : 'local');
     this.db.run(
       `INSERT INTO projects (
-        id, name, kind, status, description, root_path, executable_path, url,
+        id, name, kind, status, description, root_path, executable_path, url, launch_target,
         play_commands, secondary_actions, ai_tools, tech_stack, favorite, hidden,
         cover_image, hero_image, accent_color, total_play_seconds, launch_count,
         last_played_at, discovered_from, locked_fields, manifest_hash, last_agent_sync_at,
         created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, NULL, NULL, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, NULL, NULL, ?, ?)`,
       [
         id,
         input.name.trim(),
@@ -466,6 +472,7 @@ export class LaunchdeckDatabase {
         input.rootPath ?? null,
         input.executablePath ?? null,
         input.url ?? null,
+        launchTarget,
         JSON.stringify(input.playCommands ?? []),
         JSON.stringify(input.secondaryActions ?? []),
         JSON.stringify(input.aiTools ?? []),
@@ -500,6 +507,7 @@ export class LaunchdeckDatabase {
         root_path = ?,
         executable_path = ?,
         url = ?,
+        launch_target = ?,
         play_commands = ?,
         secondary_actions = ?,
         ai_tools = ?,
@@ -523,6 +531,7 @@ export class LaunchdeckDatabase {
         input.rootPath !== undefined ? input.rootPath : existing.rootPath,
         input.executablePath !== undefined ? input.executablePath : existing.executablePath,
         input.url !== undefined ? input.url : existing.url,
+        input.launchTarget ?? existing.launchTarget,
         JSON.stringify(input.playCommands ?? existing.playCommands),
         JSON.stringify(input.secondaryActions ?? existing.secondaryActions),
         JSON.stringify(input.aiTools ?? existing.aiTools),
@@ -908,12 +917,12 @@ export class LaunchdeckDatabase {
       for (const p of parsed.projects as Project[]) {
         this.db.run(
           `INSERT INTO projects (
-            id, name, kind, status, description, root_path, executable_path, url,
+            id, name, kind, status, description, root_path, executable_path, url, launch_target,
             play_commands, secondary_actions, ai_tools, tech_stack, favorite, hidden,
             cover_image, hero_image, accent_color, total_play_seconds, launch_count,
             last_played_at, discovered_from, locked_fields, manifest_hash, last_agent_sync_at,
             created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             p.id,
             p.name,
@@ -923,6 +932,7 @@ export class LaunchdeckDatabase {
             p.rootPath ?? null,
             p.executablePath ?? null,
             p.url ?? null,
+            p.launchTarget ?? (p.kind === 'url' ? 'url' : 'local'),
             JSON.stringify(p.playCommands ?? []),
             JSON.stringify(p.secondaryActions ?? []),
             JSON.stringify(p.aiTools ?? []),

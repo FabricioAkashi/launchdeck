@@ -198,7 +198,7 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
         {filteredLogs.length === 0 ? (
           <div className="h-full flex items-center justify-center text-slate-500 text-xs">
             {logs.length === 0
-              ? 'No console output yet. Click PLAY to start this project and stream logs here.'
+              ? 'No console output yet. Click RUN to start this project and stream logs here.'
               : 'No log lines match your filter.'}
           </div>
         ) : (

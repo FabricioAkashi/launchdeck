@@ -283,8 +283,8 @@ export class ProcessManager {
       return this.getRunningStates().find((s) => s.projectId === project.id) ?? null;
     }
 
-    // Hosted URL project: open external browser and track launch count/last played
-    if (project.kind === 'url') {
+    // Hosted URL project or local project switched to run its live URL
+    if (project.kind === 'url' || project.launchTarget === 'url') {
       if (!project.url) throw new Error('Project has no URL configured.');
       const sessionId = this.db.recordLaunch(project.id);
       this.db.addPlaytimeDelta(project.id, sessionId, 0, true);

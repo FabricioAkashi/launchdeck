@@ -85,4 +85,35 @@ describe('processManager helpers', () => {
     await pm.stopAll();
     db.close();
   });
+
+  it('opens project URL directly when a local code project has launchTarget set to url', async () => {
+    const dir = makeTempDir();
+    const db = await LaunchdeckDatabase.open(path.join(dir, 'test-url-target.db'));
+    const openedUrls: string[] = [];
+
+    const pm = new ProcessManager(db, {
+      onStateChange: () => {},
+      onLogs: () => {},
+      onOpenExternalUrl: (u) => openedUrls.push(u),
+      onProjectsChanged: () => {}
+    });
+
+    const project = db.createProject({
+      name: 'Hybrid Web App',
+      kind: 'code',
+      rootPath: dir,
+      url: 'https://hybrid-demo.vercel.app',
+      launchTarget: 'url',
+      playCommands: [{ id: 'c1', label: 'Dev', command: 'pnpm dev' }]
+    });
+
+    const state = await pm.launchProject(project);
+    expect(state).toBeNull();
+    expect(openedUrls).toEqual(['https://hybrid-demo.vercel.app']);
+    expect(pm.getRunningStates()).toHaveLength(0);
+    expect(db.getProject(project.id)?.launchCount).toBe(1);
+
+    await pm.stopAll();
+    db.close();
+  });
 });

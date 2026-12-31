@@ -226,12 +226,16 @@ export function registerIpcHandlers(deps: IpcDeps): void {
       throw new Error('Start the project or set a URL before capturing a live screenshot.');
     }
 
+    const oldHero = project.heroImage;
     const pngBuffer = await captureWebScreenshot(urlToCapture);
     const savedName = assets.saveBuffer(pngBuffer, '.png', 'shot');
     const updated = db.updateProject(projectId, {
       heroImage: savedName,
       coverImage: project.coverImage ?? savedName
     });
+    if (oldHero && oldHero !== updated.heroImage && oldHero !== updated.coverImage) {
+      assets.deleteAsset(oldHero);
+    }
     notifyProjectsChanged();
     return updated;
   });

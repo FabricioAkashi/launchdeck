@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FolderOpen,
   GitBranch,
+  Globe,
   Image as ImageIcon,
   Play,
   RefreshCw,
@@ -16,7 +17,7 @@ import {
   Terminal,
   AlertTriangle
 } from 'lucide-react';
-import type { Project, SecondaryAction } from '@shared/types';
+import type { LaunchTarget, Project, SecondaryAction } from '@shared/types';
 import { useLauncherStore } from '../store/useLauncherStore';
 import { assetUrl, formatPlaytime, formatRelativeDate, KIND_LABEL, STATUS_META } from '../utils/format';
 import { ProceduralCover } from './ProceduralCover';
@@ -111,6 +112,16 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
       pushToast(err instanceof Error ? err.message : String(err), 'error');
     }
   };
+
+  const handleSwitchLaunchTarget = async (nextTarget: LaunchTarget) => {
+    if (nextTarget === project.launchTarget) return;
+    await window.launchdeck.updateProject(project.id, { launchTarget: nextTarget });
+    await refreshProjects();
+  };
+
+  const effectiveTarget: LaunchTarget =
+    project.kind === 'url' ? 'url' : project.url ? project.launchTarget : 'local';
+  const canSwitchTarget = project.kind !== 'url' && Boolean(project.url);
 
   const installedTools = externalTools.filter((t) => t.detected && t.commandOrPath);
 
@@ -243,16 +254,17 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                   <button
                     type="button"
                     onClick={() => void launchProject(project.id)}
+                    title={effectiveTarget === 'url' && project.url ? `Open ${project.url}` : 'Run local project'}
                     className={`h-11 px-7 bg-emerald-500 hover:bg-emerald-400 text-[#04130D] font-bold text-sm tracking-wide flex items-center gap-2 transition-colors ${
                       project.secondaryActions.length > 0 ? 'rounded-l-md' : 'rounded-md'
                     }`}
                   >
-                    {project.kind === 'url' ? (
-                      <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                    {effectiveTarget === 'url' ? (
+                      <Globe className="w-4 h-4" aria-hidden="true" />
                     ) : (
                       <Play className="w-4 h-4 fill-current" aria-hidden="true" />
                     )}
-                    {project.kind === 'url' ? 'OPEN APP' : 'PLAY'}
+                    RUN
                   </button>
                 )}
 
@@ -293,6 +305,41 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                 )}
               </div>
 
+              {canSwitchTarget && !isRunning && (
+                <div
+                  role="group"
+                  aria-label="Run target"
+                  className="h-11 p-1 rounded-md bg-[#0B0E13] border border-[#242E3F] inline-flex items-center gap-0.5 text-xs"
+                >
+                  <button
+                    type="button"
+                    onClick={() => void handleSwitchLaunchTarget('local')}
+                    aria-pressed={effectiveTarget === 'local'}
+                    className={`h-full px-3 rounded flex items-center gap-1.5 transition-colors ${
+                      effectiveTarget === 'local'
+                        ? 'bg-[#1C2431] text-slate-100 font-medium'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+                    Local
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleSwitchLaunchTarget('url')}
+                    aria-pressed={effectiveTarget === 'url'}
+                    className={`h-full px-3 rounded flex items-center gap-1.5 transition-colors ${
+                      effectiveTarget === 'url'
+                        ? 'bg-[#1C2431] text-sky-300 font-medium'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" aria-hidden="true" />
+                    URL
+                  </button>
+                </div>
+              )}
+
               {isRunning && (
                 <button
                   type="button"
@@ -302,18 +349,6 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                 >
                   <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
                   Restart
-                </button>
-              )}
-
-              {liveUrl && (isRunning || project.kind !== 'url') && (
-                <button
-                  type="button"
-                  onClick={() => void window.launchdeck.openUrl(liveUrl)}
-                  title={`Open ${liveUrl}`}
-                  className="h-11 px-3.5 rounded-md bg-[#161C26] hover:bg-[#1C2431] border border-sky-500/40 text-xs font-medium text-sky-300 flex items-center gap-1.5 transition-colors"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                  Open Browser
                 </button>
               )}
             </div>

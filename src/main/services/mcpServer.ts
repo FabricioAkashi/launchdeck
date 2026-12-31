@@ -152,6 +152,8 @@ export class LaunchdeckMcpServer {
             rootPath: p.rootPath,
             status: p.status,
             url: run?.detectedUrls[0] ?? p.url,
+            hasCoverImage: Boolean(p.coverImage),
+            hasHeroImage: Boolean(p.heroImage),
             isRunning: Boolean(run),
             pendingPromptCount: queuedCountMap.get(p.id) ?? 0
           };
@@ -368,12 +370,25 @@ export class LaunchdeckMcpServer {
 
         if (!savedName) throw new Error('Failed to store project media');
 
+        const oldCover = project.coverImage;
+        const oldHero = project.heroImage;
         const patch: Partial<Pick<Project, LockableProjectField>> =
           args.target === 'cover'
             ? { coverImage: savedName, heroImage: project.heroImage ?? savedName }
             : { heroImage: savedName, coverImage: project.coverImage ?? savedName };
 
         const result = this.deps.db.mergeAgentProjectUpdate(project.id, patch);
+
+        // Clean up replaced image file on disk so repeated captures never accumulate orphan PNGs
+        const nextCover = result.project.coverImage;
+        const nextHero = result.project.heroImage;
+        if (oldCover && oldCover !== nextCover && oldCover !== nextHero) {
+          this.deps.assets.deleteAsset(oldCover);
+        }
+        if (oldHero && oldHero !== oldCover && oldHero !== nextCover && oldHero !== nextHero) {
+          this.deps.assets.deleteAsset(oldHero);
+        }
+
         this.deps.notifyProjectsChanged();
 
         return {

@@ -62,7 +62,7 @@ export const CommandPalette: React.FC = () => {
 
       list.push({
         id: `action-${p.id}`,
-        label: isRunning ? `Stop ${p.name}` : `Play ${p.name}`,
+        label: isRunning ? `Stop ${p.name}` : `Run ${p.name}`,
         subtitle: isRunning ? 'Terminate running process tree' : 'Launch primary target',
         icon: isRunning ? (
           <Square className="w-3.5 h-3.5 text-red-400 fill-current" />
@@ -174,7 +174,7 @@ export const CommandPalette: React.FC = () => {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="Search projects, play/stop, or run actions..."
+            placeholder="Search projects, run/stop, or trigger actions..."
             className="flex-1 bg-transparent text-sm text-slate-100 placeholder:text-slate-500 outline-none"
           />
           <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#161C26] border border-[#242E3F] text-slate-500">

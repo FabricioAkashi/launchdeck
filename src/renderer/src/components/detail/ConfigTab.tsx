@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { EyeOff, FolderOpen, Image as ImageIcon, Lock, Plus, Save, Trash2, Unlock, X } from 'lucide-react';
 import {
   ACCENT_PALETTE,
+  type LaunchTarget,
   type LockableProjectField,
   type PlayCommand,
   type Project,
@@ -19,6 +20,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
   const [rootPath, setRootPath] = useState(project.rootPath ?? '');
   const [executablePath, setExecutablePath] = useState(project.executablePath ?? '');
   const [url, setUrl] = useState(project.url ?? '');
+  const [launchTarget, setLaunchTarget] = useState<LaunchTarget>(project.launchTarget);
   const [accentColor, setAccentColor] = useState(project.accentColor);
   const [playCommands, setPlayCommands] = useState<PlayCommand[]>(project.playCommands);
   const [secondaryActions, setSecondaryActions] = useState<SecondaryAction[]>(
@@ -32,6 +34,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
     setRootPath(project.rootPath ?? '');
     setExecutablePath(project.executablePath ?? '');
     setUrl(project.url ?? '');
+    setLaunchTarget(project.launchTarget);
     setAccentColor(project.accentColor);
     setPlayCommands(project.playCommands);
     setSecondaryActions(project.secondaryActions);
@@ -103,6 +106,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
         rootPath: rootPath.trim() || null,
         executablePath: executablePath.trim() || null,
         url: nextUrl,
+        launchTarget: kind === 'url' ? 'url' : nextUrl ? launchTarget : 'local',
         accentColor,
         playCommands: nextPlayCommands,
         secondaryActions: nextSecondary,
@@ -320,6 +324,23 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
               className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] font-mono text-xs text-slate-200 outline-none focus:border-emerald-500"
             />
           </div>
+
+          {kind !== 'url' && url.trim() && (
+            <div>
+              <label htmlFor="cfg-launch-target" className="block text-xs text-slate-400 mb-1">
+                Default RUN Target
+              </label>
+              <select
+                id="cfg-launch-target"
+                value={launchTarget}
+                onChange={(e) => setLaunchTarget(e.target.value as LaunchTarget)}
+                className="w-full h-9 px-3 rounded bg-[#0B0E13] border border-[#242E3F] text-sm text-slate-100 outline-none focus:border-emerald-500"
+              >
+                <option value="local">Local (Commands / Binary)</option>
+                <option value="url">Live URL (Open in Browser)</option>
+              </select>
+            </div>
+          )}
         </div>
       </section>
 
@@ -329,11 +350,11 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
           <div className="flex items-center justify-between">
             <div>
               <div className="flex items-center gap-2">
-                <h2 className="text-sm font-semibold text-slate-100">Primary Play Commands</h2>
+                <h2 className="text-sm font-semibold text-slate-100">Primary Run Commands</h2>
                 {renderLockChip('playCommands')}
               </div>
               <p className="text-xs text-slate-500">
-                Add one or multiple commands (for example Backend + Frontend) to launch together on PLAY.
+                Add one or multiple commands (for example Backend + Frontend) to launch together on RUN.
               </p>
             </div>
             <button
@@ -430,7 +451,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
               {renderLockChip('secondaryActions')}
             </div>
             <p className="text-xs text-slate-500">
-              Appears in the split dropdown beside the PLAY button (e.g. Open Prod URL, Run Build, Launch .exe).
+              Appears in the split dropdown beside the RUN button (e.g. Open Prod URL, Run Build, Launch .exe).
             </p>
           </div>
           <button
