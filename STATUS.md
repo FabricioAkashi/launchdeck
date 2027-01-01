@@ -2,7 +2,7 @@
 
 - **Repository**: https://github.com/FabricioAkashi/launchdeck
 - **Local Path**: `C:\dev\launchdeck`
-- **Latest Published Release**: `v0.2.0` (2026-12-31)
+- **Latest Published Release**: `v0.2.1` (2027-01-01)
 - **Runtime Data Path**: `%APPDATA%\Launchdeck\` (`launchdeck.db` + `covers/`)
 - **Stack**: Electron 35, React 19, TypeScript, Vite (`electron-vite`), Tailwind CSS v4, Zustand, `sql.js` (WASM SQLite), `@modelcontextprotocol/sdk`, `electron-updater`, Vitest
 
@@ -69,6 +69,12 @@
 - **Startup, Low-Memory Tray & Window Reveal**: Added Start with Windows (`--hidden` in packaged builds), optional 60s Low-Memory Tray Mode, and reliable Windows window reveal on startup.
 - **Developer QoL & Agent Sync Visibility**: Added per-command `env` overrides, `.env` missing detection + 1-click Create from Example, 1-click **Send Error to Agent** from Logs, `agent_sync_events` activity log in Settings, and Amber Copper unread agent-sync indicators.
 - **Security & Test Hardening**: Enforced loopback `Host`/`Origin` (`403`), `413 Payload Too Large`, and media path/extension validation in `mcpServer.ts`; expanded test suite from 22 to 38 passing tests across 11 files; includes atomic draft GitHub Releases (`c60f3a1`).
+
+### `v0.2.1` (2027-01-01)
+- **Project Sync & Library Cleanup**: Added canonical project matching and duplicate merging, durable discovery suggestions, safer MCP project upserts, and local prompt drafts; removed the legacy MCP prompt queue and cleaned up orphaned artwork.
+- **Merge Safety**: Preserved visible projects when hidden duplicates merge, prevented remote or URL fallback from selecting a different local checkout, and moved post-commit cleanup outside the rollback handler.
+- **Agent Sync Reliability**: Kept normalized project keys current during MCP updates and limited startup backfills to rows missing normalized keys.
+- **Validation**: 49 tests pass across 13 files; typecheck and production build pass.
 
 ### `v0.1.3` — Commit `c651106` (2026-12-31)
 - **Fixed `sql.js` crash on quit & update restart**: Resolved uncaught `Error: out of memory` caused by `mainWindow.on('close')` calling `db.getSettings()` after `prepareForInstall()` had already closed `sql.js`.
