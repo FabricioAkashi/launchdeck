@@ -321,7 +321,10 @@ export class LaunchdeckDatabase {
 
   private populateNormalizedProjectKeys(): void {
     for (const row of this.queryAll<{ id: string; root_path: string | null; url: string | null; git_remote: string | null }>(
-      'SELECT id, root_path, url, git_remote FROM projects'
+      `SELECT id, root_path, url, git_remote FROM projects
+       WHERE (root_path IS NOT NULL AND normalized_root_path IS NULL)
+          OR (url IS NOT NULL AND normalized_url IS NULL)
+          OR (git_remote IS NOT NULL AND normalized_git_remote IS NULL)`
     )) {
       const gitRemote = row.git_remote ?? this.readGitRemote(row.root_path);
       this.db.run(
@@ -418,7 +421,7 @@ export class LaunchdeckDatabase {
           if (!mergedLastAgentSyncAt || (loser.lastAgentSyncAt && loser.lastAgentSyncAt > mergedLastAgentSyncAt)) mergedLastAgentSyncAt = loser.lastAgentSyncAt;
           if (!mergedLastViewedAt || (loser.lastViewedAt && loser.lastViewedAt > mergedLastViewedAt)) mergedLastViewedAt = loser.lastViewedAt;
           mergedFavorite ||= loser.favorite;
-          mergedHidden ||= loser.hidden;
+          mergedHidden &&= loser.hidden;
           if (!mergedCover) mergedCover = loser.coverImage;
           if (!mergedHero) mergedHero = loser.heroImage;
           mergedCommands = this.unionBy(mergedCommands, loser.playCommands, (v) => `${v.command}\0${v.cwd ?? ''}`);
@@ -460,24 +463,24 @@ export class LaunchdeckDatabase {
       }
       this.db.run('INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)', [migrationId, new Date().toISOString()]);
       this.db.run('COMMIT');
-      this.scheduleSave();
-      if (orphanedArtwork.length) {
-        this.flushSync();
-        const referenced = new Set(this.queryAll<{ cover_image: string | null; hero_image: string | null }>(
-          'SELECT cover_image, hero_image FROM projects'
-        ).flatMap((r) => [r.cover_image, r.hero_image]).filter((v): v is string => Boolean(v)));
-        const coversDir = path.resolve(path.dirname(this.dbPath), 'covers');
-        for (const file of orphanedArtwork) {
-          if (referenced.has(file)) continue;
-          const assetPath = path.isAbsolute(file) ? path.resolve(file) : path.resolve(coversDir, path.basename(file));
-          const relative = path.relative(coversDir, assetPath);
-          if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
-          try { fs.unlinkSync(assetPath); } catch { /* missing or external asset */ }
-        }
-      }
     } catch (error) {
       this.db.run('ROLLBACK');
       throw error;
+    }
+    this.scheduleSave();
+    if (orphanedArtwork.length) {
+      this.flushSync();
+      const referenced = new Set(this.queryAll<{ cover_image: string | null; hero_image: string | null }>(
+        'SELECT cover_image, hero_image FROM projects'
+      ).flatMap((r) => [r.cover_image, r.hero_image]).filter((v): v is string => Boolean(v)));
+      const coversDir = path.resolve(path.dirname(this.dbPath), 'covers');
+      for (const file of orphanedArtwork) {
+        if (referenced.has(file)) continue;
+        const assetPath = path.isAbsolute(file) ? path.resolve(file) : path.resolve(coversDir, path.basename(file));
+        const relative = path.relative(coversDir, assetPath);
+        if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
+        try { fs.unlinkSync(assetPath); } catch { /* missing or external asset */ }
+      }
     }
   }
 
@@ -710,11 +713,13 @@ export class LaunchdeckDatabase {
 
   findMatchingProject(input: ProjectMatchInput): ProjectMatchResult {
     const byId = input.id ?? input.projectId;
-    if (byId) {
+    if (byId !== undefined && byId !== null) {
       const project = this.getProject(byId);
       if (project) return { status: 'matched', project };
+      return { status: 'not_found', candidates: [] };
     }
     const root = canonicalizePath(input.rootPath);
+    const rootPathWasProvided = input.rootPath !== undefined && input.rootPath !== null;
     if (root) {
       const rows = this.queryAll('SELECT * FROM projects WHERE normalized_root_path = ?', [root]);
       if (rows.length === 1) return { status: 'matched', project: this.rowToProject(rows[0]) };
@@ -725,7 +730,10 @@ export class LaunchdeckDatabase {
       ['normalized_url', canonicalizeUrl(input.url)]
     ] as const) {
       if (!value) continue;
-      const rows = this.queryAll(`SELECT * FROM projects WHERE ${column} = ?`, [value]);
+      const rows = this.queryAll(
+        `SELECT * FROM projects WHERE ${column} = ?${rootPathWasProvided ? ' AND normalized_root_path IS NULL' : ''}`,
+        [value]
+      );
       if (rows.length === 1) return { status: 'matched', project: this.rowToProject(rows[0]) };
       if (rows.length > 1) return { status: 'ambiguous', candidates: rows.map((r) => this.candidateFromRow(r)) };
     }
@@ -874,7 +882,7 @@ export class LaunchdeckDatabase {
    */
   mergeAgentProjectUpdate(
     projectId: string,
-    patch: Partial<Pick<Project, LockableProjectField>>,
+    patch: Partial<Pick<Project, LockableProjectField | 'gitRemote'>>,
     options?: { manifestHash?: string | null }
   ): { project: Project; appliedFields: LockableProjectField[]; skippedLockedFields: LockableProjectField[] } {
     const existing = this.getProject(projectId);
@@ -887,8 +895,12 @@ export class LaunchdeckDatabase {
     const appliedFields: LockableProjectField[] = [];
     const skippedLockedFields: LockableProjectField[] = [];
 
-    const keys = Object.keys(patch) as LockableProjectField[];
+    const keys = Object.keys(patch) as Array<LockableProjectField | 'gitRemote'>;
     for (const key of keys) {
+      if (key === 'gitRemote') {
+        filteredUpdate.gitRemote = patch.gitRemote;
+        continue;
+      }
       const value = patch[key];
       if (value === undefined) continue;
       if (lockedSet.has(key)) {
