@@ -59,6 +59,7 @@ interface LauncherState {
   // Navigation & Filters
   selectedProjectId: string | null; // null => Home Shelf
   activeDetailTab: 'overview' | 'logs' | 'prompts' | 'config';
+  previewSourceByProject: Record<string, 'local' | 'url'>;
   sidebarCollapsed: boolean;
   sidebarFilter: SidebarFilter;
   searchQuery: string;
@@ -88,6 +89,7 @@ interface LauncherState {
 
   selectProject: (projectId: string | null, tab?: 'overview' | 'logs' | 'prompts' | 'config') => void;
   setActiveDetailTab: (tab: 'overview' | 'logs' | 'prompts' | 'config') => void;
+  setPreviewSource: (projectId: string, source: 'local' | 'url') => void;
   toggleSidebar: () => void;
   setSidebarFilter: (filter: SidebarFilter) => void;
   setSearchQuery: (q: string) => void;
@@ -116,7 +118,7 @@ interface LauncherState {
   dismissToast: (id: string) => void;
 
   // Runtime
-  launchProject: (projectId: string) => Promise<void>;
+  launchProject: (projectId: string, options?: { forceLocal?: boolean }) => Promise<void>;
   stopProject: (projectId: string) => Promise<void>;
   restartProject: (projectId: string) => Promise<void>;
   loadProjectLogs: (projectId: string) => Promise<void>;
@@ -168,6 +170,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
 
   selectedProjectId: null,
   activeDetailTab: 'overview',
+  previewSourceByProject: {},
   sidebarCollapsed: false,
   sidebarFilter: { type: 'all' },
   searchQuery: '',
@@ -356,6 +359,10 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   },
 
   setActiveDetailTab: (tab) => set({ activeDetailTab: tab }),
+  setPreviewSource: (projectId, source) =>
+    set((s) => ({
+      previewSourceByProject: { ...s.previewSourceByProject, [projectId]: source }
+    })),
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   setSidebarFilter: (sidebarFilter) => set({ sidebarFilter, selectedProjectId: null }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
@@ -465,9 +472,9 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
 
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 
-  launchProject: async (projectId) => {
+  launchProject: async (projectId, options) => {
     try {
-      await window.launchdeck.launchProject(projectId);
+      await window.launchdeck.launchProject(projectId, options);
       await get().loadProjectLogs(projectId);
     } catch (err) {
       get().pushToast(err instanceof Error ? err.message : String(err), 'error');

@@ -206,6 +206,7 @@ export class LaunchdeckDatabase {
         root_path TEXT,
         executable_path TEXT,
         url TEXT,
+        local_preview_url TEXT,
         git_remote TEXT,
         launch_target TEXT NOT NULL DEFAULT 'local',
         play_commands TEXT NOT NULL DEFAULT '[]',
@@ -325,6 +326,7 @@ export class LaunchdeckDatabase {
       { name: 'manifest_hash', ddl: 'manifest_hash TEXT' },
       { name: 'last_agent_sync_at', ddl: 'last_agent_sync_at TEXT' },
       { name: 'last_viewed_at', ddl: 'last_viewed_at TEXT' },
+      { name: 'local_preview_url', ddl: 'local_preview_url TEXT' },
       { name: 'git_remote', ddl: 'git_remote TEXT' },
       { name: 'normalized_root_path', ddl: 'normalized_root_path TEXT' },
       { name: 'normalized_url', ddl: 'normalized_url TEXT' },
@@ -708,6 +710,7 @@ export class LaunchdeckDatabase {
       rootPath: row.root_path ? String(row.root_path) : null,
       executablePath: row.executable_path ? String(row.executable_path) : null,
       url: row.url ? String(row.url) : null,
+      localPreviewUrl: row.local_preview_url ? String(row.local_preview_url) : null,
       gitRemote: row.git_remote ? String(row.git_remote) : null,
       launchTarget: (row.launch_target === 'url' || row.kind === 'url' ? 'url' : 'local') as LaunchTarget,
       playCommands: parseJsonArray<PlayCommand>(row.play_commands),
@@ -814,13 +817,13 @@ export class LaunchdeckDatabase {
     const gitRemote = input.gitRemote ?? this.readGitRemote(input.rootPath ?? null);
     this.db.run(
       `INSERT INTO projects (
-        id, name, kind, status, description, root_path, executable_path, url, git_remote,
+        id, name, kind, status, description, root_path, executable_path, url, local_preview_url, git_remote,
         normalized_root_path, normalized_url, normalized_git_remote, launch_target,
         play_commands, secondary_actions, ai_tools, tech_stack, favorite, hidden,
         cover_image, hero_image, accent_color, total_play_seconds, launch_count,
         last_played_at, discovered_from, locked_fields, manifest_hash, last_agent_sync_at,
         last_viewed_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         input.name.trim(),
@@ -830,6 +833,7 @@ export class LaunchdeckDatabase {
         input.rootPath ?? null,
         input.executablePath ?? null,
         input.url ?? null,
+        input.localPreviewUrl ?? null,
         gitRemote,
         canonicalizePath(input.rootPath),
         canonicalizeUrl(input.url),
@@ -880,6 +884,7 @@ export class LaunchdeckDatabase {
         root_path = ?,
         executable_path = ?,
         url = ?,
+        local_preview_url = ?,
         git_remote = ?,
         normalized_root_path = ?,
         normalized_url = ?,
@@ -909,6 +914,7 @@ export class LaunchdeckDatabase {
         input.rootPath !== undefined ? input.rootPath : existing.rootPath,
         input.executablePath !== undefined ? input.executablePath : existing.executablePath,
         input.url !== undefined ? input.url : existing.url,
+        input.localPreviewUrl !== undefined ? input.localPreviewUrl : existing.localPreviewUrl,
         gitRemote,
         canonicalizePath(input.rootPath !== undefined ? input.rootPath : existing.rootPath),
         canonicalizeUrl(input.url !== undefined ? input.url : existing.url),
@@ -1393,13 +1399,13 @@ export class LaunchdeckDatabase {
       for (const p of parsed.projects as Project[]) {
         this.db.run(
           `INSERT INTO projects (
-            id, name, kind, status, description, root_path, executable_path, url, git_remote,
+            id, name, kind, status, description, root_path, executable_path, url, local_preview_url, git_remote,
             normalized_root_path, normalized_url, normalized_git_remote, launch_target,
             play_commands, secondary_actions, ai_tools, tech_stack, favorite, hidden,
             cover_image, hero_image, accent_color, total_play_seconds, launch_count,
             last_played_at, discovered_from, locked_fields, manifest_hash, last_agent_sync_at,
             last_viewed_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             p.id,
             p.name,
@@ -1409,6 +1415,7 @@ export class LaunchdeckDatabase {
             p.rootPath ?? null,
             p.executablePath ?? null,
             p.url ?? null,
+            p.localPreviewUrl ?? null,
             p.gitRemote ?? null,
             canonicalizePath(p.rootPath),
             canonicalizeUrl(p.url),

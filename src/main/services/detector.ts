@@ -298,8 +298,33 @@ function collectRepoSpecFiles(dir: string): Array<{ title: string; filePath: str
   return specs;
 }
 
+function hasCSharpProjectFile(dir: string): boolean {
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true });
+    return entries.some(
+      (e) =>
+        e.isFile() &&
+        (e.name.toLowerCase().endsWith('.sln') || e.name.toLowerCase().endsWith('.csproj'))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isUnityProjectFolder(dir: string): boolean {
+  return (
+    fs.existsSync(path.join(dir, 'ProjectSettings', 'ProjectVersion.txt')) ||
+    (fs.existsSync(path.join(dir, 'ProjectSettings')) && fs.existsSync(path.join(dir, 'Assets')))
+  );
+}
+
 export function isLikelyProjectFolder(folderPath: string): boolean {
-  if (!fs.existsSync(folderPath)) return false;
+  try {
+    if (!fs.existsSync(folderPath) || !fs.statSync(folderPath).isDirectory()) return false;
+  } catch {
+    return false;
+  }
+
   const markers = [
     'package.json',
     'pyproject.toml',
@@ -310,13 +335,16 @@ export function isLikelyProjectFolder(folderPath: string): boolean {
     'Cargo.toml',
     'go.mod',
     'project.godot',
+    'default.project.json',
+    '.launchdeck.json',
     'index.html',
     '.git'
   ];
   for (const m of markers) {
     if (fs.existsSync(path.join(folderPath, m))) return true;
   }
-  if (fs.existsSync(path.join(folderPath, 'ProjectSettings', 'ProjectVersion.txt'))) return true;
+  if (isUnityProjectFolder(folderPath)) return true;
+  if (hasCSharpProjectFile(folderPath)) return true;
   if (findExecutableInDir(folderPath)) return true;
 
   // Check monorepo frontend/backend pairs
@@ -387,11 +415,19 @@ export function detectProjectInFolder(folderPath: string): DetectedProjectConfig
     }
   }
 
-  // 4. Game engines / Executables
-  const isUnity = fs.existsSync(path.join(resolved, 'ProjectSettings', 'ProjectVersion.txt'));
+  // 4. Game engines, Native stacks & Executables
+  const isUnity = isUnityProjectFolder(resolved);
   const isGodot = fs.existsSync(path.join(resolved, 'project.godot'));
+  const isRojo = fs.existsSync(path.join(resolved, 'default.project.json'));
+  const isRust = fs.existsSync(path.join(resolved, 'Cargo.toml'));
+  const isGo = fs.existsSync(path.join(resolved, 'go.mod'));
+  const isCSharp = hasCSharpProjectFile(resolved);
   if (isUnity) stackSet.add('Unity');
   if (isGodot) stackSet.add('Godot');
+  if (isRojo) stackSet.add('Roblox / Rojo');
+  if (isRust) stackSet.add('Rust');
+  if (isGo) stackSet.add('Go');
+  if (isCSharp) stackSet.add('C#');
 
   const foundExe = findExecutableInDir(resolved);
   if (foundExe) {

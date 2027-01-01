@@ -184,6 +184,53 @@ describe('LiveAgentSessionService', () => {
     db.updateSettings({ toolOverrides: { antigravity: path.join(path.dirname(binary), 'Antigravity.exe') } });
     expect(resolveAgyBinary(db.getSettings())).toBe(binary);
   });
+
+  it('runs two independent project sessions concurrently, resumes after graceful end, and drops buffered chunks on stop', async () => {
+    const { db, project: projectA, service, children, deltas } = await setup();
+    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-live-agent-b-'));
+    dirs.push(dirB);
+    const projectB = db.createProject({ name: 'Second App', kind: 'code', rootPath: dirB });
+
+    // Start independent sessions for Project A and Project B
+    const turnA = service.send(projectA.id, 'Work on A', { model: 'model-a' });
+    await waitForSpawn(children, 1);
+    const turnB = service.send(projectB.id, 'Work on B', { model: 'model-b' });
+    await waitForSpawn(children, 2);
+
+    children[0].stdout.write(`${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'conv-A', response: 'Reply A', usage: { input_tokens: 10, output_tokens: 5 } } })}\n`);
+    children[1].stdout.write(`${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'conv-B', response: 'Reply B', usage: { input_tokens: 12, output_tokens: 6 } } })}\n`);
+    await Promise.all([turnA, turnB]);
+
+    expect(service.getActiveStates()).toHaveLength(2);
+    expect(service.getState(projectA.id)?.conversationId).toBe('conv-A');
+    expect(service.getState(projectB.id)?.conversationId).toBe('conv-B');
+
+    // Ending Project A leaves Project B active
+    await service.end(projectA.id);
+    expect(service.getActiveStates()).toHaveLength(1);
+    expect(service.getActiveStates()[0].projectId).toBe(projectB.id);
+
+    // Next turn on Project A resumes conv-A automatically via --conversation
+    const resumedA = service.send(projectA.id, 'Follow up on A', { model: 'model-a' });
+    await waitForSpawn(children, 3);
+    const resumeArgs = spawnMock.mock.calls.at(-1)?.[1] as string[];
+    expect(resumeArgs).toContain('--conversation');
+    expect(resumeArgs).toContain('conv-A');
+
+    // Emit partial delta and immediately stop mid-stream -> stale buffered delta must NOT leak
+    const deltasBeforeStop = deltas.length;
+    children[2].stdout.write(`${JSON.stringify({ event: 'step_update', step_update: { step_type: 'agent_response', state: 'ACTIVE', text_delta: 'stale-tail' } })}\n`);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    const stopPromise = service.stop(projectA.id);
+    await expect(resumedA).rejects.toThrow('Live agent session stopped.');
+    await stopPromise;
+    await new Promise((resolve) => setTimeout(resolve, 70));
+    expect(deltas.slice(deltasBeforeStop)).toEqual([]);
+
+    // endAll cleans up Project B cleanly
+    await service.endAll();
+    expect(service.hasActiveSessions()).toBe(false);
+  });
 });
 
 describe('agy output parsers', () => {

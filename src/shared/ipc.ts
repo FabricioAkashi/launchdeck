@@ -67,7 +67,7 @@ export interface LaunchdeckAPI {
   dismissProjectSuggestion: (rootPath: string, dismissed: boolean) => Promise<void>;
 
   // Process Launching & Runtime
-  launchProject: (projectId: string) => Promise<RunningProjectState | null>;
+  launchProject: (projectId: string, options?: { forceLocal?: boolean }) => Promise<RunningProjectState | null>;
   stopProject: (projectId: string) => Promise<void>;
   restartProject: (projectId: string) => Promise<RunningProjectState | null>;
   runSecondaryAction: (projectId: string, action: SecondaryAction) => Promise<void>;
@@ -87,6 +87,7 @@ export interface LaunchdeckAPI {
   setPreviewBounds: (bounds: PreviewBounds) => Promise<void>;
   setPreviewSuspended: (suspended: boolean) => Promise<void>;
   reloadPreview: () => Promise<void>;
+  inspectPreview: () => Promise<void>;
   capturePreviewCover: (projectId: string) => Promise<Project>;
 
   // Git
@@ -129,6 +130,7 @@ export interface LaunchdeckAPI {
   sendLiveAgentPrompt: (input: { projectId: string; prompt: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) => Promise<LiveAgentState>;
   stopLiveAgent: (projectId: string) => Promise<void>;
   endLiveAgentSession: (projectId: string) => Promise<void>;
+  endAllLiveAgentSessions: () => Promise<void>;
   resetLiveAgent: (projectId: string) => Promise<void>;
   getLiveAgentState: (projectId: string) => Promise<LiveAgentState | null>;
   getLiveAgentStates: () => Promise<LiveAgentState[]>;

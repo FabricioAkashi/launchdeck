@@ -27,6 +27,7 @@ export const Sidebar: React.FC = () => {
     projects,
     collections,
     runningStates,
+    liveAgentStates,
     selectedProjectId,
     selectProject,
     sidebarCollapsed,
@@ -164,6 +165,10 @@ export const Sidebar: React.FC = () => {
           {visibleSidebarProjects.map((p) => {
             const isSelected = selectedProjectId === p.id;
             const isRunning = Boolean(runningStates[p.id]);
+            const agentSession = liveAgentStates[p.id];
+            const hasLiveAgent = Boolean(agentSession?.sessionActive);
+            const agentBusy =
+              agentSession?.status === 'starting' || agentSession?.status === 'streaming';
             const hasUnread = hasUnreadAgentSync(p);
             const thumb = assetUrl(p.coverImage);
             return (
@@ -175,7 +180,13 @@ export const Sidebar: React.FC = () => {
                   e.preventDefault();
                   openProjectContextMenu(p.id, e.clientX, e.clientY);
                 }}
-                title={hasUnread ? `${p.name} (Updated by agent)` : p.name}
+                title={
+                  hasLiveAgent
+                    ? `${p.name} (Live Agent: ${agentBusy ? 'Running' : 'Idle'})`
+                    : hasUnread
+                      ? `${p.name} (Updated by agent)`
+                      : p.name
+                }
                 aria-label={p.name}
                 className={`relative w-9 h-9 rounded-[10px] overflow-hidden flex items-center justify-center text-[11px] font-bold transition-all ${
                   isSelected
@@ -189,8 +200,16 @@ export const Sidebar: React.FC = () => {
                 ) : (
                   getInitials(p.name)
                 )}
-                {isRunning ? (
+                {isRunning && (
                   <span className="absolute bottom-0.5 right-0.5 w-2 h-2 rounded-full bg-[#3FB984] ring-2 ring-[#19191D]" />
+                )}
+                {hasLiveAgent ? (
+                  <span
+                    title={`Live Agent: ${agentBusy ? 'Running' : 'Idle'}`}
+                    className={`absolute top-0.5 left-0.5 w-2 h-2 rounded-full ring-2 ring-[#19191D] ${
+                      agentBusy ? 'bg-[#C4B5FD] animate-pulse' : 'bg-[#8B74D6]'
+                    }`}
+                  />
                 ) : hasUnread ? (
                   <span
                     title="Updated by agent"
@@ -435,6 +454,10 @@ export const Sidebar: React.FC = () => {
               {visibleSidebarProjects.map((project) => {
                 const isSelected = selectedProjectId === project.id;
                 const isRunning = Boolean(runningStates[project.id]);
+                const agentSession = liveAgentStates[project.id];
+                const hasLiveAgent = Boolean(agentSession?.sessionActive);
+                const agentBusy =
+                  agentSession?.status === 'starting' || agentSession?.status === 'streaming';
                 const hasUnread = hasUnreadAgentSync(project);
                 const thumb = assetUrl(project.coverImage);
                 return (
@@ -472,6 +495,15 @@ export const Sidebar: React.FC = () => {
                       </span>
 
                       <span className="shrink-0 flex items-center gap-1.5">
+                        {hasLiveAgent && (
+                          <span
+                            title={`Live Agent: ${agentBusy ? 'Running' : 'Idle'}`}
+                            aria-label={`Live Agent: ${agentBusy ? 'Running' : 'Idle'}`}
+                            className={`w-1.5 h-1.5 rounded-full ${
+                              agentBusy ? 'bg-[#C4B5FD] animate-pulse' : 'bg-[#8B74D6]'
+                            }`}
+                          />
+                        )}
                         {hasUnread && (
                           <span
                             title="Updated by agent"

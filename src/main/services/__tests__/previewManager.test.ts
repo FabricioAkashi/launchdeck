@@ -90,6 +90,7 @@ function createMockHarness() {
         },
         getURL: () => record.loadedUrls[record.loadedUrls.length - 1] ?? '',
         isDestroyed: () => record.destroyed,
+        openDevTools: vi.fn(),
         destroy: vi.fn(() => {
           record.destroyed = true;
         })
@@ -138,7 +139,7 @@ describe('PreviewManager', () => {
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
-      partition: 'temp-preview'
+      partition: 'persist:launchdeck-preview'
     });
 
     // External window.open must route to openExternal and return deny
@@ -240,6 +241,63 @@ describe('PreviewManager', () => {
     expect(fs.existsSync(path.join(assets.getCoversDir(), oldCover))).toBe(false);
     expect(fs.existsSync(path.join(assets.getCoversDir(), updated.coverImage!))).toBe(true);
     expect(notify).toHaveBeenCalled();
+
+    pm.destroy();
+    db.close();
+  });
+
+  it('reuses the active WebContentsView when flipping between Local and URL on the same project and supports detached DevTools', async () => {
+    const dir = makeTempDir();
+    const db = await LaunchdeckDatabase.open(path.join(dir, 'launchdeck.db'));
+    const assets = new AssetStore(dir);
+    const h = createMockHarness();
+
+    let probeAttempts = 0;
+    const pm = new PreviewManager({
+      db,
+      assets,
+      getWindow: () => h.win,
+      notifyProjectsChanged: () => {},
+      createView: h.createView,
+      probeUrl: async () => {
+        probeAttempts += 1;
+        return probeAttempts >= 2;
+      },
+      readinessIntervalMs: 10,
+      readinessTimeoutMs: 500
+    });
+
+    // Open Local URL (polls until ready on 2nd attempt)
+    const localRes = await pm.open('proj-1', 'http://localhost:5173', {
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 400
+    });
+    expect(localRes.ok).toBe(true);
+    expect(probeAttempts).toBe(2);
+    expect(h.createdViews).toHaveLength(1);
+
+    // Flip to deployed URL on the SAME project -> reuses view without recreating
+    const urlRes = await pm.open('proj-1', 'https://app.vercel.app', {
+      x: 0,
+      y: 0,
+      width: 800,
+      height: 400
+    });
+    expect(urlRes.ok).toBe(true);
+    expect(h.createdViews).toHaveLength(1);
+    expect(h.createdViews[0].destroyed).toBe(false);
+    expect(h.createdViews[0].loadedUrls).toEqual([
+      'http://localhost:5173',
+      'https://app.vercel.app'
+    ]);
+
+    // Inspect opens detached DevTools
+    pm.openDevTools();
+    expect(h.createdViews[0].view.webContents.openDevTools).toHaveBeenCalledWith({
+      mode: 'detach'
+    });
 
     pm.destroy();
     db.close();

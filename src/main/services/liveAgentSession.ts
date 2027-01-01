@@ -143,6 +143,7 @@ function spawnAgy(binary: string, args: string[], cwd?: string): ChildProcessWit
 export class LiveAgentSessionService {
   private readonly deps: LiveAgentDependencies;
   private readonly sessions = new Map<string, ActiveSession>();
+  private readonly lastConversationIds = new Map<string, string>();
   private modelCache: { expiresAt: number; models: AgyModelOption[] } | null = null;
   private availabilityCache: { expiresAt: number; key: string; resolvedPath: string | null } | null = null;
 
@@ -215,12 +216,13 @@ export class LiveAgentSessionService {
     const model = options.model || settings.liveAgent.defaultModel;
     const effort = options.effort || settings.liveAgent.defaultEffort;
     if (session && (session.state.model !== model || session.state.effort !== effort)) {
-      const conversationId = session.state.conversationId;
+      const conversationId = session.state.conversationId ?? this.lastConversationIds.get(projectId) ?? null;
       const lastCumulativeUsage = session.lastCumulativeUsage;
       await this.stop(projectId);
       session = await this.startSession(project, settings, model, effort, conversationId, lastCumulativeUsage);
     } else if (!session) {
-      session = await this.startSession(project, settings, model, effort, null);
+      const resumedConversationId = this.lastConversationIds.get(projectId) ?? null;
+      session = await this.startSession(project, settings, model, effort, resumedConversationId);
     }
     if (session.pending) throw new Error('A live agent turn is already running for this project.');
 
@@ -283,11 +285,16 @@ export class LiveAgentSessionService {
   }
 
   async reset(projectId: string): Promise<void> {
+    this.lastConversationIds.delete(projectId);
     await this.stop(projectId);
     const project = this.deps.db.getProject(projectId);
     if (!project) return;
     const settings = this.deps.db.getSettings();
     this.deps.onState(this.initialState(projectId, settings.liveAgent.defaultModel, settings.liveAgent.defaultEffort, settings.liveAgent.maxTurns, null, false));
+  }
+
+  async endAll(): Promise<void> {
+    await Promise.allSettled([...this.sessions.keys()].map((id) => this.end(id)));
   }
 
   async stopAll(): Promise<void> {
@@ -296,7 +303,7 @@ export class LiveAgentSessionService {
 
   private async startSession(project: Project, appSettings: AppSettings, model: string, effort: AgentEffortLevel, conversationId: string | null, lastCumulativeUsage: LiveTokenUsage | null = null): Promise<ActiveSession> {
     const binary = (await this.getAvailability()).resolvedPath;
-    if (!binary) throw new Error('Antigravity CLI (agy) was not found. Set its path in Settings or use clipboard mode.');
+    if (!binary) throw new Error('Antigravity CLI (agy) is not installed. Install it from https://antigravity.google/cli or set its path in Settings.');
     const args = ['--input-format', 'stream-json', '--output-format', 'stream-json'];
     if (model) args.push('--model', model);
     args.push('--effort', effort, '--mode', appSettings.liveAgent.approvalMode);
@@ -351,14 +358,20 @@ export class LiveAgentSessionService {
     if (event.event === 'init') {
       const init = event.init as Record<string, unknown> | undefined;
       const conversationId = (event.conversation_id ?? init?.conversation_id) as string | undefined;
-      if (conversationId) session.state.conversationId = conversationId;
+      if (conversationId) {
+        session.state.conversationId = conversationId;
+        this.lastConversationIds.set(session.project.id, conversationId);
+      }
       session.state.status = 'streaming';
       this.publish(session);
       return;
     }
     if (event.event === 'step_update') {
       const step = event.step_update as Record<string, unknown> | undefined;
-      if (typeof step?.conversation_id === 'string') session.state.conversationId = step.conversation_id;
+      if (typeof step?.conversation_id === 'string') {
+        session.state.conversationId = step.conversation_id;
+        this.lastConversationIds.set(session.project.id, step.conversation_id);
+      }
       if (step?.step_type === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta) {
         session.pendingText += step.text_delta;
         session.state.streamBuffer = `${session.state.streamBuffer}${step.text_delta}`.slice(-MAX_OUTPUT_CHARS);
@@ -369,7 +382,10 @@ export class LiveAgentSessionService {
     if (event.event !== 'result') return;
     const result = event.result as Record<string, unknown> | undefined;
     if (!result) return;
-    if (typeof result.conversation_id === 'string') session.state.conversationId = result.conversation_id;
+    if (typeof result.conversation_id === 'string') {
+      session.state.conversationId = result.conversation_id;
+      this.lastConversationIds.set(session.project.id, result.conversation_id);
+    }
     if (result.status !== 'SUCCESS') {
       const message = typeof result.error === 'string' ? result.error : `Agent turn ended with ${String(result.status ?? 'an error')}.`;
       this.failSession(session, new Error(message));
@@ -416,6 +432,7 @@ export class LiveAgentSessionService {
     this.publish(session);
     pending?.resolve(session.state);
     if (session.state.turnCount >= session.state.maxTurns) {
+      this.lastConversationIds.delete(session.project.id);
       void this.stop(session.project.id);
     } else {
       this.scheduleIdleKill(session);
@@ -440,7 +457,8 @@ export class LiveAgentSessionService {
 
   private scheduleIdleKill(session: ActiveSession): void {
     this.clearIdleTimer(session);
-    session.idleTimer = setTimeout(() => { void this.stop(session.project.id); }, session.settings.idleMinutes * 60_000);
+    if (session.settings.idleMinutes <= 0) return;
+    session.idleTimer = setTimeout(() => { void this.end(session.project.id); }, session.settings.idleMinutes * 60_000);
   }
 
   private clearIdleTimer(session: ActiveSession): void {
@@ -452,6 +470,7 @@ export class LiveAgentSessionService {
     this.clearIdleTimer(session);
     if (session.deltaTimer) clearTimeout(session.deltaTimer);
     session.deltaTimer = null;
+    session.deltaBuffer = '';
   }
 
   private async terminate(child: ChildProcessWithoutNullStreams): Promise<void> {
@@ -468,11 +487,17 @@ export class LiveAgentSessionService {
   }
 
   private failSession(session: ActiveSession, error: Error): void {
-    session.state = { ...session.state, status: 'error', lastError: error.message };
+    this.clearTimers(session);
+    const code = (error as NodeJS.ErrnoException)?.code;
+    const message =
+      code === 'ENOENT'
+        ? 'Antigravity CLI (agy) was not found. Install it from https://antigravity.google/cli or set its path in Settings.'
+        : error.message;
+    session.state = { ...session.state, status: 'error', lastError: message };
     this.publish(session);
     const pending = session.pending;
     session.pending = null;
-    pending?.reject(error);
+    pending?.reject(code === 'ENOENT' ? new Error(message) : error);
   }
 
   private publish(session: ActiveSession): void {

@@ -85,10 +85,22 @@ export class AgentBridgeService {
     if (mode === 'cli_terminal') {
       const { executable, args } = buildCliTerminalArgs(project.rootPath, cliName, payload);
       const child = spawn(executable, args, { detached: true, stdio: 'ignore' });
-      await new Promise<void>((resolve, reject) => {
-        child.once('spawn', () => resolve());
-        child.once('error', reject);
-      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          child.once('spawn', () => resolve());
+          child.once('error', reject);
+        });
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === 'ENOENT') {
+          throw new Error(
+            cliName === 'agy'
+              ? 'Antigravity CLI (agy) or Windows Terminal was not found. Install agy from https://antigravity.google/cli and try again (prompt kept as draft).'
+              : `Could not launch ${executable} (not found on PATH). Prompt kept as draft.`
+          );
+        }
+        throw err;
+      }
       child.unref();
       const updated = this.deps.db.markPromptStatus(prompt.id, 'sent', cliName);
       return {

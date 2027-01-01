@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
@@ -7,8 +7,11 @@ import {
   ExternalLink,
   FolderOpen,
   GitBranch,
+  Globe,
   Image as ImageIcon,
+  Loader2,
   Monitor,
+  Play,
   Radio,
   RotateCw,
   Send,
@@ -16,6 +19,7 @@ import {
   Smartphone,
   Star,
   Terminal,
+  Wrench,
   X
 } from 'lucide-react';
 import type { AgentDispatchMode, PreviewBounds, Project } from '@shared/types';
@@ -36,9 +40,14 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     settings,
     activeDetailTab,
     setActiveDetailTab,
+    previewSourceByProject,
+    setPreviewSource,
+    launchProject,
     toggleFavorite,
     refreshProjects,
     previewSuspended,
+    pushPreviewOverlay,
+    popPreviewOverlay,
     agentAvailable,
     agentModels,
     agentUsage,
@@ -64,10 +73,14 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
   const [viewportMode, setViewportMode] = useState<'desktop' | 'mobile'>('desktop');
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [portPopoverOpen, setPortPopoverOpen] = useState(false);
+  const [localUrlDraft, setLocalUrlDraft] = useState(project.localPreviewUrl ?? '');
+  const [startingLocal, setStartingLocal] = useState(false);
 
   const stageScrollRef = useRef<HTMLDivElement>(null);
   const previewTargetRef = useRef<HTMLDivElement>(null);
   const promptInputRef = useRef<HTMLTextAreaElement>(null);
+  const portPopoverRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
 
   const running = runningStates[project.id];
@@ -80,9 +93,68 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
   const isRunning = Boolean(running);
   const git = gitByProject[project.id];
   const heroSrc = assetUrl(project.heroImage ?? project.coverImage);
-  const liveUrl = running?.detectedUrls[0] ?? project.url;
   const statusMeta = STATUS_META[project.status];
   const installedTools = externalTools.filter((t) => t.detected && t.commandOrPath);
+
+  // Live Preview Local | URL capability & independent source state
+  const hasPrimaryCommand = project.kind === 'code' && project.playCommands.some((c) => c.command.trim().length > 0);
+  const canPreviewLocal = project.kind === 'code' && (hasPrimaryCommand || Boolean(project.localPreviewUrl));
+  const canPreviewUrl = Boolean(project.url);
+  const canEnterLivePreview = canPreviewLocal || canPreviewUrl;
+
+  const storedPreviewSource = previewSourceByProject[project.id];
+  const previewSource: 'local' | 'url' = useMemo(() => {
+    if (storedPreviewSource === 'local' && canPreviewLocal) return 'local';
+    if (storedPreviewSource === 'url' && canPreviewUrl) return 'url';
+    if (isRunning && canPreviewLocal) return 'local';
+    if (canPreviewUrl) return 'url';
+    return 'local';
+  }, [storedPreviewSource, canPreviewLocal, canPreviewUrl, isRunning]);
+
+  const detectedLocalUrls = running?.detectedUrls ?? [];
+  const effectiveLocalUrl = project.localPreviewUrl?.trim() || detectedLocalUrls[0] || null;
+  const localPortBadge = useMemo(() => {
+    if (!effectiveLocalUrl) return null;
+    try {
+      const parsed = new URL(effectiveLocalUrl);
+      return parsed.port ? `:${parsed.port}` : parsed.hostname;
+    } catch {
+      return effectiveLocalUrl;
+    }
+  }, [effectiveLocalUrl]);
+
+  const activePreviewUrl =
+    previewSource === 'url'
+      ? project.url
+      : isRunning && effectiveLocalUrl
+        ? effectiveLocalUrl
+        : null;
+
+  const liveUrl = activePreviewUrl ?? detectedLocalUrls[0] ?? project.url;
+  const shouldMountNativePreview =
+    previewMode === 'live' && activeDetailTab === 'overview' && Boolean(activePreviewUrl);
+
+  useEffect(() => {
+    setLocalUrlDraft(project.localPreviewUrl ?? '');
+  }, [project.id, project.localPreviewUrl]);
+
+  useEffect(() => {
+    if (!portPopoverOpen) return;
+    pushPreviewOverlay();
+    const onDocDown = (e: MouseEvent) => {
+      if (!portPopoverRef.current?.contains(e.target as Node)) setPortPopoverOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPortPopoverOpen(false);
+    };
+    document.addEventListener('mousedown', onDocDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocDown);
+      window.removeEventListener('keydown', onKey);
+      popPreviewOverlay();
+    };
+  }, [portPopoverOpen, pushPreviewOverlay, popPreviewOverlay]);
 
   useEffect(() => {
     setDispatchMode(settings.defaultDispatchMode);
@@ -152,24 +224,34 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     });
   }, [computeClampedBounds]);
 
-  // Fall back to Cover automatically if liveUrl disappears
+  // Fall back to Cover automatically if neither local nor remote preview is available
   useEffect(() => {
-    if (!liveUrl && previewMode === 'live') {
+    if (!canEnterLivePreview && previewMode === 'live') {
       setPreviewMode('cover');
     }
-  }, [liveUrl, previewMode]);
+  }, [canEnterLivePreview, previewMode]);
 
-  // Manage single-instance WebContentsView lifecycle strictly on Overview + Live mode
+  // Lifecycle teardown: destroy native WebContentsView whenever leaving Live/Overview, switching projects,
+  // or showing a React placeholder state (e.g. local server stopped/starting).
   useEffect(() => {
-    const shouldShowLive =
-      previewMode === 'live' && activeDetailTab === 'overview' && Boolean(liveUrl);
-
-    if (!shouldShowLive || !liveUrl) {
+    if (!shouldMountNativePreview) {
       void window.launchdeck.closePreview();
       setPreviewLoading(false);
       setPreviewError(null);
       return;
     }
+    return () => {
+      if (rafRef.current !== null) {
+        cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+      void window.launchdeck.closePreview();
+    };
+  }, [shouldMountNativePreview, project.id]);
+
+  // Navigate / open preview URL without tearing down WebContentsView when switching Local <-> URL
+  useEffect(() => {
+    if (!shouldMountNativePreview || !activePreviewUrl) return;
 
     let cancelled = false;
     setPreviewLoading(true);
@@ -179,7 +261,7 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
       if (cancelled) return;
       const bounds = computeClampedBounds() ?? { x: 0, y: 0, width: 0, height: 0 };
       void window.launchdeck.setPreviewSuspended(previewSuspended);
-      void window.launchdeck.openPreview(project.id, liveUrl, bounds).then((res) => {
+      void window.launchdeck.openPreview(project.id, activePreviewUrl, bounds).then((res) => {
         if (cancelled) return;
         setPreviewLoading(false);
         if (!res.ok) {
@@ -193,18 +275,13 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-      void window.launchdeck.closePreview();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [previewMode, activeDetailTab, project.id, liveUrl]);
+  }, [shouldMountNativePreview, project.id, activePreviewUrl]);
 
   // Observe layout, scroll, window resize, and Desktop/Mobile toggle while Live Preview is active
   useEffect(() => {
-    if (previewMode !== 'live' || activeDetailTab !== 'overview' || !liveUrl) return;
+    if (!shouldMountNativePreview) return;
 
     syncBoundsSoon();
     const target = previewTargetRef.current;
@@ -223,7 +300,36 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
       scroller?.removeEventListener('scroll', onScrollOrResize);
       window.removeEventListener('resize', onScrollOrResize);
     };
-  }, [previewMode, activeDetailTab, liveUrl, viewportMode, syncBoundsSoon]);
+  }, [shouldMountNativePreview, viewportMode, syncBoundsSoon]);
+
+  const handleStartLocalForPreview = async () => {
+    setStartingLocal(true);
+    try {
+      await launchProject(project.id, { forceLocal: true });
+    } finally {
+      setStartingLocal(false);
+    }
+  };
+
+  const handleSaveLocalPreviewUrl = async (nextValue: string | null) => {
+    const trimmed = nextValue?.trim() || null;
+    if (trimmed) {
+      try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          pushToast('Preview URL must start with http:// or https://', 'error');
+          return;
+        }
+      } catch {
+        pushToast('Enter a valid URL such as http://localhost:5173', 'error');
+        return;
+      }
+    }
+    await window.launchdeck.updateProject(project.id, { localPreviewUrl: trimmed });
+    await refreshProjects();
+    setPortPopoverOpen(false);
+    pushToast(trimmed ? `Local preview pinned to ${trimmed}` : 'Using auto-detected local port.', 'info');
+  };
 
   const handleCaptureScreenshot = async () => {
     if (!liveUrl) {
@@ -454,17 +560,17 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
           <div key={activeDetailTab} className="ld-enter-tab space-y-5">
             {activeDetailTab === 'overview' && (
               <>
-                {previewMode === 'live' && liveUrl ? (
-                  /* Opt-In Live Preview Frame (single-instance WebContentsView) */
+                {previewMode === 'live' && canEnterLivePreview ? (
+                  /* Opt-In Live Preview Frame (single-instance WebContentsView with independent Local | URL switch) */
                   <div className="rounded-[12px] overflow-hidden bg-[#111113] border border-white/[0.06] flex flex-col">
                     {/* Compact Matte Preview Controls Bar */}
-                    <div className="h-10 px-3 bg-[#151519] border-b border-white/[0.055] flex items-center justify-between gap-2 shrink-0">
-                      <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="min-h-10 px-3 py-1.5 bg-[#151519] border-b border-white/[0.055] flex flex-wrap items-center justify-between gap-2 shrink-0">
+                      <div className="flex items-center gap-2 min-w-0">
                         {/* Segmented Cover | Live pill */}
                         <div
                           role="group"
                           aria-label="Preview mode"
-                          className="relative grid grid-cols-2 p-0.5 rounded-[8px] bg-[#111113] w-[112px] shrink-0"
+                          className="relative grid grid-cols-2 p-0.5 rounded-[8px] bg-[#111113] w-[108px] shrink-0"
                         >
                           <div
                             aria-hidden="true"
@@ -488,19 +594,152 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                           </button>
                         </div>
 
-                        <span className="font-mono text-[11px] text-[#9297A3] truncate">
-                          {liveUrl}
-                        </span>
+                        {/* Independent Local | URL Preview Source Switch */}
+                        <div
+                          role="group"
+                          aria-label="Preview source"
+                          className="relative grid grid-cols-2 p-0.5 rounded-[8px] bg-[#111113] w-[124px] shrink-0"
+                        >
+                          <div
+                            aria-hidden="true"
+                            className="absolute top-0.5 bottom-0.5 left-0.5 w-[calc(50%-2px)] rounded-[6px] bg-[#25252C] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none"
+                            style={{
+                              transform:
+                                previewSource === 'url' ? 'translateX(100%)' : 'translateX(0%)'
+                            }}
+                          />
+                          <button
+                            type="button"
+                            disabled={!canPreviewLocal}
+                            onClick={() => setPreviewSource(project.id, 'local')}
+                            title={
+                              canPreviewLocal
+                                ? 'Preview running local dev server'
+                                : 'Set a Primary Command in Config'
+                            }
+                            className={`relative z-10 h-6 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                              previewSource === 'local'
+                                ? 'text-[#EAECEF]'
+                                : 'text-[#9297A3] hover:text-[#EAECEF]'
+                            }`}
+                          >
+                            <Terminal className="w-3 h-3" aria-hidden="true" />
+                            Local
+                          </button>
+                          <button
+                            type="button"
+                            disabled={!canPreviewUrl}
+                            onClick={() => setPreviewSource(project.id, 'url')}
+                            title={
+                              canPreviewUrl
+                                ? `Preview deployed URL (${project.url})`
+                                : 'Add a URL in Config'
+                            }
+                            className={`relative z-10 h-6 text-[11px] font-medium flex items-center justify-center gap-1 transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                              previewSource === 'url'
+                                ? 'text-[#EAECEF]'
+                                : 'text-[#9297A3] hover:text-[#EAECEF]'
+                            }`}
+                          >
+                            <Globe className="w-3 h-3" aria-hidden="true" />
+                            URL
+                          </button>
+                        </div>
+
+                        {/* Active Source Badge / Multi-Port Selector */}
+                        {previewSource === 'local' ? (
+                          <div className="relative min-w-0" ref={portPopoverRef}>
+                            <button
+                              type="button"
+                              onClick={() => setPortPopoverOpen((open) => !open)}
+                              title="Click to switch port or override local preview URL"
+                              className="h-6 px-2 rounded-full bg-[#111113] hover:bg-[#25252C] text-[10.5px] font-mono text-[#EAECEF] inline-flex items-center gap-1.5 max-w-[180px] transition-colors"
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                                  isRunning && effectiveLocalUrl
+                                    ? 'bg-[#3FB984]'
+                                    : isRunning
+                                      ? 'bg-[#E5A93B] animate-pulse'
+                                      : 'bg-[#646975]'
+                                }`}
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">
+                                {localPortBadge ?? (isRunning ? 'Starting...' : 'Stopped')}
+                              </span>
+                            </button>
+
+                            {portPopoverOpen && (
+                              <div className="ld-enter-popover absolute left-0 top-full mt-1.5 w-72 rounded-[10px] bg-[#202026] border border-white/[0.08] shadow-2xl p-2.5 z-50 space-y-2">
+                                <div className="text-[11px] font-medium text-[#EAECEF]">
+                                  Local Preview Port / URL
+                                </div>
+                                {detectedLocalUrls.length > 0 && (
+                                  <div className="space-y-1">
+                                    <div className="text-[10px] text-[#646975]">Detected ports</div>
+                                    <div className="flex flex-wrap gap-1">
+                                      {detectedLocalUrls.map((detected) => (
+                                        <button
+                                          key={detected}
+                                          type="button"
+                                          onClick={() => void handleSaveLocalPreviewUrl(detected)}
+                                          className={`px-2 py-0.5 rounded-full font-mono text-[10.5px] transition-colors ${
+                                            effectiveLocalUrl === detected
+                                              ? 'bg-[#E07A38]/20 text-[#EA8949]'
+                                              : 'bg-[#19191D] text-[#9297A3] hover:text-[#EAECEF]'
+                                          }`}
+                                        >
+                                          {detected.replace(/^https?:\/\/localhost/, '')}
+                                        </button>
+                                      ))}
+                                    </div>
+                                  </div>
+                                )}
+                                <div className="flex gap-1.5">
+                                  <input
+                                    type="url"
+                                    value={localUrlDraft}
+                                    onChange={(e) => setLocalUrlDraft(e.target.value)}
+                                    placeholder="http://localhost:5173"
+                                    className="flex-1 min-w-0 h-7 px-2 rounded-[7px] bg-[#111113] font-mono text-[11px] text-[#EAECEF] placeholder:text-[#646975]"
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSaveLocalPreviewUrl(localUrlDraft)}
+                                    className="h-7 px-2.5 rounded-[7px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] text-[11px] font-semibold"
+                                  >
+                                    Set
+                                  </button>
+                                </div>
+                                {project.localPreviewUrl && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void handleSaveLocalPreviewUrl(null)}
+                                    className="text-[10.5px] text-[#9297A3] hover:text-[#EAECEF] underline underline-offset-2"
+                                  >
+                                    Reset to auto-detected port
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="font-mono text-[11px] text-[#9297A3] truncate max-w-[200px]">
+                            {project.url}
+                          </span>
+                        )}
                       </div>
 
-                      {/* 4 Minimal Icon Controls: Reload, Desktop/Mobile (390px), Snap Cover, Open External */}
+                      {/* Minimal Controls: Reload, Desktop/Mobile (390px), Inspect, Snap Cover, Open External */}
                       <div className="flex items-center gap-1 shrink-0">
                         <button
                           type="button"
+                          disabled={!shouldMountNativePreview}
                           onClick={() => void window.launchdeck.reloadPreview()}
                           title="Reload preview"
                           aria-label="Reload preview"
-                          className="h-7 w-7 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors"
+                          className="h-7 w-7 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors disabled:opacity-40"
                         >
                           <RotateCw className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
@@ -538,11 +777,23 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
 
                         <button
                           type="button"
-                          disabled={capturing}
+                          disabled={!shouldMountNativePreview}
+                          onClick={() => void window.launchdeck.inspectPreview()}
+                          title="Inspect preview (Detached DevTools)"
+                          aria-label="Inspect preview"
+                          className="h-7 px-2 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] text-[11px] flex items-center gap-1 transition-colors disabled:opacity-40"
+                        >
+                          <Wrench className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span className="hidden 2xl:inline">Inspect</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={capturing || !shouldMountNativePreview}
                           onClick={() => void handleCaptureScreenshot()}
                           title="Snap Cover from Live Preview"
                           aria-label="Snap Cover from Live Preview"
-                          className="h-7 px-2 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#EAECEF] text-[11px] flex items-center gap-1 transition-colors disabled:opacity-50"
+                          className="h-7 px-2 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#EAECEF] text-[11px] flex items-center gap-1 transition-colors disabled:opacity-40"
                         >
                           <Camera className="w-3.5 h-3.5 text-[#E07A38]" aria-hidden="true" />
                           <span className="hidden sm:inline">
@@ -552,17 +803,20 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
 
                         <button
                           type="button"
-                          onClick={() => void window.launchdeck.openUrl(liveUrl)}
+                          disabled={!activePreviewUrl}
+                          onClick={() => {
+                            if (activePreviewUrl) void window.launchdeck.openUrl(activePreviewUrl);
+                          }}
                           title="Open in External Browser"
                           aria-label="Open in External Browser"
-                          className="h-7 w-7 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors"
+                          className="h-7 w-7 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors disabled:opacity-40"
                         >
                           <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>
                       </div>
                     </div>
 
-                    {/* Native WebContentsView Mount Viewport (inset padding + matching 10px border-radius) */}
+                    {/* Native WebContentsView Mount Viewport OR Placeholder State */}
                     <div className="relative h-[408px] w-full bg-[#151519] p-1.5 flex items-center justify-center overflow-hidden">
                       <div
                         ref={previewTargetRef}
@@ -573,7 +827,44 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                         }
                       />
 
-                      {(previewLoading || previewError || previewSuspended) && (
+                      {previewSource === 'local' && !isRunning && (
+                        <div className="absolute inset-1.5 rounded-[10px] flex flex-col items-center justify-center gap-3 bg-[#111113] text-center px-6">
+                          <div className="w-10 h-10 rounded-[12px] bg-[#19191D] flex items-center justify-center text-[#9297A3]">
+                            <Terminal className="w-5 h-5" aria-hidden="true" />
+                          </div>
+                          <div className="space-y-1">
+                            <p className="text-sm font-medium text-[#EAECEF]">
+                              Local dev server is not running
+                            </p>
+                            <p className="text-xs text-[#646975] max-w-sm">
+                              Start the local server to preview live HMR changes here without changing your RUN target.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={startingLocal || !hasPrimaryCommand}
+                            onClick={() => void handleStartLocalForPreview()}
+                            className="ld-press h-9 px-4 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs inline-flex items-center gap-1.5 disabled:opacity-40"
+                          >
+                            <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                            {startingLocal ? 'Starting...' : 'Start Local Server'}
+                          </button>
+                        </div>
+                      )}
+
+                      {previewSource === 'local' && isRunning && !effectiveLocalUrl && (
+                        <div className="absolute inset-1.5 rounded-[10px] flex flex-col items-center justify-center gap-2.5 bg-[#111113] text-center px-6">
+                          <Loader2 className="w-5 h-5 text-[#E07A38] animate-spin" aria-hidden="true" />
+                          <p className="text-xs font-medium text-[#EAECEF]">
+                            Starting dev server...
+                          </p>
+                          <p className="text-[11px] text-[#646975]">
+                            Waiting for a localhost port to respond.
+                          </p>
+                        </div>
+                      )}
+
+                      {shouldMountNativePreview && (previewLoading || previewError || previewSuspended) && (
                         <div className="absolute inset-1.5 rounded-[10px] flex flex-col items-center justify-center gap-2 bg-[#111113]/92 text-xs text-[#9297A3] pointer-events-none px-6 text-center">
                           {previewSuspended ? (
                             <span>Live preview paused while dialog is open.</span>
@@ -586,7 +877,10 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                               </span>
                             </>
                           ) : (
-                            <span>Connecting live preview to {liveUrl}...</span>
+                            <>
+                              <Loader2 className="w-4 h-4 text-[#E07A38] animate-spin" aria-hidden="true" />
+                              <span>Connecting live preview to {activePreviewUrl}...</span>
+                            </>
                           )}
                         </div>
                       )}
@@ -615,8 +909,8 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                       }}
                     />
 
-                    {/* Top-Left Segmented Cover | Live Pill (enabled when a URL exists) */}
-                    {liveUrl && (
+                    {/* Top-Left Segmented Cover | Live Pill (enabled when local or deployed preview is available) */}
+                    {canEnterLivePreview && (
                       <div
                         role="group"
                         aria-label="Preview mode"
@@ -632,7 +926,11 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                         <button
                           type="button"
                           onClick={() => setPreviewMode('live')}
-                          title={`Open interactive live preview (${liveUrl})`}
+                          title={
+                            activePreviewUrl
+                              ? `Open interactive live preview (${activePreviewUrl})`
+                              : 'Open live preview panel'
+                          }
                           className="h-6 rounded-full text-[11px] font-medium text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center gap-1 transition-colors"
                         >
                           <Radio className="w-2.5 h-2.5 text-[#3FB984]" aria-hidden="true" />

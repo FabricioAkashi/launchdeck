@@ -328,13 +328,16 @@ export class ProcessManager {
     }
   }
 
-  async launchProject(project: Project): Promise<RunningProjectState | null> {
+  async launchProject(
+    project: Project,
+    options?: { forceLocal?: boolean }
+  ): Promise<RunningProjectState | null> {
     if (this.activeRuns.has(project.id)) {
       return this.getRunningStates().find((s) => s.projectId === project.id) ?? null;
     }
 
-    // Hosted URL project or local project switched to run its live URL
-    if (project.kind === 'url' || project.launchTarget === 'url') {
+    // Hosted URL project or local project switched to run its live URL (unless forceLocal is set)
+    if (project.kind === 'url' || (!options?.forceLocal && project.launchTarget === 'url')) {
       if (!project.url) throw new Error('Project has no URL configured.');
       const sessionId = this.db.recordLaunch(project.id);
       this.db.addPlaytimeDelta(project.id, sessionId, 0, true);

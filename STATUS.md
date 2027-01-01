@@ -2,7 +2,7 @@
 
 - **Repository**: https://github.com/FabricioAkashi/launchdeck
 - **Local Path**: `C:\dev\launchdeck`
-- **Latest Published Release**: `v0.3.2` (2027-01-01)
+- **Latest Published Release**: `v0.3.3` (2027-01-01)
 - **Runtime Data Path**: `%APPDATA%\Launchdeck\` (`launchdeck.db` + `covers/`)
 - **Stack**: Electron 35, React 19, TypeScript, Vite (`electron-vite`), Tailwind CSS v4, Zustand, `sql.js` (WASM SQLite), `@modelcontextprotocol/sdk`, `electron-updater`, Vitest
 
@@ -45,12 +45,16 @@
 - **GitHub Actions CI (`.github/workflows/release.yml`)**: Pushing any `v*` tag runs `pnpm run typecheck`, `pnpm test`, pre-creates a single draft GitHub Release, builds & uploads NSIS + portable `.exe`, `.blockmap`, and `latest.yml`, then publishes atomically.
 
 ### 4. Automated Test Coverage
-- **11 test files, 38/38 tests passing** (`pnpm.cmd test`), **0 TypeScript errors** (`pnpm.cmd run typecheck`):
-  - `database.test.ts` (6)
-  - `mcpServer.test.ts` (6)
+- **15 test files, 67/67 tests passing** (`pnpm.cmd test`), **0 TypeScript errors** (`pnpm.cmd run typecheck`):
+  - `database.test.ts` (13)
+  - `liveAgentSession.test.ts` (8)
+  - `mcpServer.test.ts` (7)
   - `processManager.test.ts` (6)
   - `detector.test.ts` (5)
-  - `previewManager.test.ts` (3)
+  - `scanner.test.ts` (5)
+  - `previewManager.test.ts` (4)
+  - `canonicalize.test.ts` (4)
+  - `releaseNotes.test.ts` (3)
   - `gitService.test.ts` (2)
   - `securityAndAnsi.test.ts` (2)
   - `antigravityDiscovery.test.ts` (2)
@@ -61,6 +65,13 @@
 ---
 
 ## Release History & Past Updates
+
+### `v0.3.3` (2027-01-01)
+- **Live Preview `Local | URL` Switch**: Added an independent `Local | URL` segmented toggle inside the Live Preview toolbar (decoupled from the right-hand RUN switch), Start Local Server & Starting dev server placeholders, HTTP readiness polling, multi-port / `localPreviewUrl` override, persistent `persist:launchdeck-preview` partition, and detached DevTools **Inspect** button.
+- **TopBar Quota & Active Sessions Popover**: Added progress bar, per-bucket reset countdowns with exact local time on hover, freshness indicator + throttled refresh, error/auth messaging, individual **End** / **End All** session controls, **Agent Settings** link, and `WebContentsView` suspension while open.
+- **Live Agent Bridge Polish**: Added sidebar live-agent status dots, graceful idle auto-close with automatic `--conversation` resume, stale stream buffer clearing on stop/error, and explicit `ENOENT` install guidance (`antigravity.google/cli`).
+- **Recursive Multi-Root Project Scanner**: Replaced depth-1 scanning with bounded depth `0..3` recursion, depth-0 root detection, stop-descent on project match, noise directory pruning (`target`, `.cache`, `node_modules`, etc.), per-directory `try/catch` isolation for OneDrive/permission errors, and expanded detector markers (Unity `ProjectSettings/` + `Assets/`, C# `*.sln`/`*.csproj`, Roblox/Rojo `default.project.json`, Rust, Go, `.launchdeck.json`).
+- **Validation**: 67 tests pass across 15 files; typecheck and production build pass.
 
 ### `v0.3.0` (2027-01-01)
 - **Live Agent Bridge**: Added persistent Antigravity CLI streaming sessions with per-project conversation reuse, live output, model and effort selection, session limits, stop/reset controls, and idle cleanup.

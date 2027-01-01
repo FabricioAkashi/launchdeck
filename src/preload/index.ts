@@ -37,7 +37,7 @@ const api: LaunchdeckAPI = {
   dismissProjectSuggestion: (rootPath, dismissed) => ipcRenderer.invoke('scanner:dismissSuggestion', rootPath, dismissed),
 
   // Processes
-  launchProject: (projectId) => ipcRenderer.invoke('process:launch', projectId),
+  launchProject: (projectId, options) => ipcRenderer.invoke('process:launch', projectId, options),
   stopProject: (projectId) => ipcRenderer.invoke('process:stop', projectId),
   restartProject: (projectId) => ipcRenderer.invoke('process:restart', projectId),
   runSecondaryAction: (projectId, action) => ipcRenderer.invoke('process:runSecondary', projectId, action),
@@ -53,6 +53,7 @@ const api: LaunchdeckAPI = {
   setPreviewBounds: (bounds) => ipcRenderer.invoke('preview:setBounds', bounds),
   setPreviewSuspended: (suspended) => ipcRenderer.invoke('preview:setSuspended', suspended),
   reloadPreview: () => ipcRenderer.invoke('preview:reload'),
+  inspectPreview: () => ipcRenderer.invoke('preview:inspect'),
   capturePreviewCover: (projectId) => ipcRenderer.invoke('preview:captureCover', projectId),
 
   // Git
@@ -93,6 +94,7 @@ const api: LaunchdeckAPI = {
   sendLiveAgentPrompt: (input) => ipcRenderer.invoke('agent:liveSend', input),
   stopLiveAgent: (projectId) => ipcRenderer.invoke('agent:liveStop', projectId),
   endLiveAgentSession: (projectId) => ipcRenderer.invoke('agent:liveEnd', projectId),
+  endAllLiveAgentSessions: () => ipcRenderer.invoke('agent:liveEndAll'),
   resetLiveAgent: (projectId) => ipcRenderer.invoke('agent:liveReset', projectId),
   getLiveAgentState: (projectId) => ipcRenderer.invoke('agent:getLiveState', projectId),
   getLiveAgentStates: () => ipcRenderer.invoke('agent:getLiveStates'),

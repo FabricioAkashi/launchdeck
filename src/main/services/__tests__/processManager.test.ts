@@ -114,6 +114,22 @@ describe('processManager helpers', () => {
     expect(pm.getRunningStates()).toHaveLength(0);
     expect(db.getProject(project.id)?.launchCount).toBe(1);
 
+    // Passing forceLocal launches local commands without changing project.launchTarget
+    const localProject = db.updateProject(project.id, {
+      playCommands: [
+        {
+          id: 'c1',
+          label: 'Dev',
+          command: 'node -e "console.log(\'Ready http://127.0.0.1:4322\'); setInterval(() => {}, 1000)"',
+          autoOpenUrl: false
+        }
+      ]
+    });
+    const localState = await pm.launchProject(localProject, { forceLocal: true });
+    expect(localState).not.toBeNull();
+    expect(pm.getRunningStates()).toHaveLength(1);
+    expect(db.getProject(project.id)?.launchTarget).toBe('url');
+
     await pm.stopAll();
     db.close();
   });

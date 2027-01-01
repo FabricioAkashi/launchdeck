@@ -32,6 +32,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
   const [rootPath, setRootPath] = useState(project.rootPath ?? '');
   const [executablePath, setExecutablePath] = useState(project.executablePath ?? '');
   const [url, setUrl] = useState(project.url ?? '');
+  const [localPreviewUrl, setLocalPreviewUrl] = useState(project.localPreviewUrl ?? '');
   const [launchTarget, setLaunchTarget] = useState<LaunchTarget>(project.launchTarget);
   const [accentColor, setAccentColor] = useState(project.accentColor);
   const [playCommands, setPlayCommands] = useState<PlayCommand[]>(project.playCommands);
@@ -62,6 +63,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
     setRootPath(project.rootPath ?? '');
     setExecutablePath(project.executablePath ?? '');
     setUrl(project.url ?? '');
+    setLocalPreviewUrl(project.localPreviewUrl ?? '');
     setLaunchTarget(project.launchTarget);
     setAccentColor(project.accentColor);
     setPlayCommands(project.playCommands);
@@ -148,6 +150,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
         rootPath: rootPath.trim() || null,
         executablePath: executablePath.trim() || null,
         url: nextUrl,
+        localPreviewUrl: localPreviewUrl.trim() || null,
         launchTarget: kind === 'url' ? 'url' : nextUrl ? launchTarget : 'local',
         accentColor,
         playCommands: nextPlayCommands,
@@ -396,6 +399,22 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
               className="w-full h-9 px-3 rounded-[10px] bg-[#111113] font-mono text-xs text-[#EAECEF] placeholder:text-[#646975]"
             />
           </div>
+
+          {kind === 'code' && (
+            <div>
+              <label htmlFor="cfg-local-preview-url" className="block text-xs text-[#9297A3] mb-1">
+                Local Preview URL Override (optional, for multi-port apps)
+              </label>
+              <input
+                id="cfg-local-preview-url"
+                type="url"
+                value={localPreviewUrl}
+                onChange={(e) => setLocalPreviewUrl(e.target.value)}
+                placeholder="http://localhost:5173"
+                className="w-full h-9 px-3 rounded-[10px] bg-[#111113] font-mono text-xs text-[#EAECEF] placeholder:text-[#646975]"
+              />
+            </div>
+          )}
 
           {kind !== 'url' && url.trim() && (
             <div>

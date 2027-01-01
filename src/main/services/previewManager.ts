@@ -29,6 +29,7 @@ export interface PreviewWebContentsLike {
   paste?: () => void;
   selectAll?: () => void;
   inspectElement?: (x: number, y: number) => void;
+  openDevTools?: (options?: { mode?: 'left' | 'right' | 'bottom' | 'undocked' | 'detach' }) => void;
   getURL?: () => string;
   isDestroyed?: () => boolean;
   destroy?: () => void;
@@ -62,11 +63,13 @@ export interface PreviewManagerDeps {
       sandbox: true;
       contextIsolation: true;
       nodeIntegration: false;
-      partition: 'temp-preview';
+      partition: 'persist:launchdeck-preview';
     };
   }) => PreviewViewLike;
   openExternal?: (url: string) => Promise<void> | void;
   probeUrl?: (url: string) => Promise<boolean>;
+  readinessTimeoutMs?: number;
+  readinessIntervalMs?: number;
 }
 
 function normalizeUrlForCompare(raw: string): string {
@@ -145,16 +148,19 @@ export class PreviewManager {
     };
   }
 
-  private async waitForLocalhostReady(url: string, seq: number): Promise<void> {
-    if (!isLocalhostUrl(url)) return;
+  private async waitForLocalhostReady(url: string, seq: number): Promise<boolean> {
+    if (!isLocalhostUrl(url)) return true;
     const probe = this.deps.probeUrl ?? defaultProbeUrl;
-    const deadline = Date.now() + 3000;
+    const timeoutMs = this.deps.readinessTimeoutMs ?? 12_000;
+    const intervalMs = this.deps.readinessIntervalMs ?? 400;
+    const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
-      if (seq !== this.openSeq) return;
+      if (seq !== this.openSeq) return false;
       const ready = await probe(url);
-      if (ready) return;
-      await new Promise((r) => setTimeout(r, 250));
+      if (ready) return true;
+      await new Promise((r) => setTimeout(r, intervalMs));
     }
+    return false;
   }
 
   async open(
@@ -173,12 +179,33 @@ export class PreviewManager {
     }
 
     const seq = ++this.openSeq;
-    // Strict single-instance enforcement: always tear down any existing view first
-    this.destroyInternal();
+    const canReuseView =
+      Boolean(this.view) &&
+      this.activeProjectId === projectId &&
+      !this.view!.webContents.isDestroyed?.();
 
-    await this.waitForLocalhostReady(url, seq);
+    if (!canReuseView) {
+      // Strict single-instance enforcement across projects: tear down prior view first
+      this.destroyInternal();
+    } else if (isLocalhostUrl(url) && this.attached) {
+      // Briefly hide existing view while probing localhost so Chromium error page never flashes
+      const hostWin = this.deps.getWindow();
+      if (hostWin && !hostWin.isDestroyed()) {
+        try {
+          hostWin.contentView.removeChildView(this.view);
+        } catch {
+          // Ignore
+        }
+        this.attached = false;
+      }
+    }
+
+    const ready = await this.waitForLocalhostReady(url, seq);
     if (seq !== this.openSeq) {
       return { ok: false, url, error: 'Preview request superseded.' };
+    }
+    if (!ready) {
+      return { ok: false, url, error: `Local server did not respond at ${url}.` };
     }
 
     const win = this.deps.getWindow();
@@ -186,126 +213,151 @@ export class PreviewManager {
       return { ok: false, url, error: 'Main window is not available.' };
     }
 
-    const createView =
-      this.deps.createView ??
-      ((opts) => new WebContentsView(opts) as unknown as PreviewViewLike);
+    let view: PreviewViewLike;
+    if (canReuseView && this.view && !this.view.webContents.isDestroyed?.()) {
+      view = this.view;
+    } else {
+      const createView =
+        this.deps.createView ??
+        ((opts) => new WebContentsView(opts) as unknown as PreviewViewLike);
 
-    const view = createView({
-      webPreferences: {
-        sandbox: true,
-        contextIsolation: true,
-        nodeIntegration: false,
-        partition: 'temp-preview'
-      }
-    });
-
-    const openExternal = this.deps.openExternal ?? ((target: string) => shell.openExternal(target));
-    view.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
-      void openExternal(targetUrl);
-      return { action: 'deny' };
-    });
-    view.setBackgroundColor?.('#111113');
-    view.setBorderRadius?.(10);
-
-    // Native right-click context menu inside Live Preview
-    view.webContents.on?.('context-menu', (_event: unknown, params: PreviewContextMenuParams) => {
-      const wc = view.webContents;
-      const currentUrl = wc.getURL?.() || this.activeUrl || url;
-      const template: MenuItemConstructorOptions[] = [];
-
-      if (wc.navigationHistory) {
-        template.push(
-          {
-            label: 'Back',
-            enabled: wc.navigationHistory.canGoBack(),
-            click: () => wc.navigationHistory?.goBack()
-          },
-          {
-            label: 'Forward',
-            enabled: wc.navigationHistory.canGoForward(),
-            click: () => wc.navigationHistory?.goForward()
-          }
-        );
-      }
-
-      template.push(
-        {
-          label: 'Reload',
-          click: () => wc.reload()
-        },
-        {
-          label: 'Hard Reload',
-          click: () => (wc.reloadIgnoringCache ? wc.reloadIgnoringCache() : wc.reload())
-        },
-        { type: 'separator' }
-      );
-
-      if (params.isEditable) {
-        template.push(
-          { label: 'Cut', click: () => wc.cut?.() },
-          { label: 'Copy', click: () => wc.copy?.() },
-          { label: 'Paste', click: () => wc.paste?.() },
-          { label: 'Select All', click: () => wc.selectAll?.() },
-          { type: 'separator' }
-        );
-      } else if (params.selectionText && params.selectionText.trim().length > 0) {
-        template.push(
-          { label: 'Copy', click: () => wc.copy?.() },
-          { type: 'separator' }
-        );
-      }
-
-      if (params.linkURL) {
-        template.push(
-          {
-            label: 'Open Link in Browser',
-            click: () => void openExternal(params.linkURL!)
-          },
-          {
-            label: 'Copy Link Address',
-            click: () => clipboard.writeText(params.linkURL!)
-          },
-          { type: 'separator' }
-        );
-      }
-
-      template.push(
-        {
-          label: 'Copy Page URL',
-          click: () => clipboard.writeText(currentUrl)
-        },
-        {
-          label: 'Open in External Browser',
-          click: () => void openExternal(currentUrl)
-        },
-        {
-          label: 'Snap Cover Artwork',
-          click: () => {
-            if (this.activeProjectId) {
-              void this.captureCover(this.activeProjectId).catch(() => {});
-            }
-          }
-        },
-        { type: 'separator' },
-        {
-          label: 'Inspect Element',
-          click: () => wc.inspectElement?.(params.x, params.y)
+      view = createView({
+        webPreferences: {
+          sandbox: true,
+          contextIsolation: true,
+          nodeIntegration: false,
+          partition: 'persist:launchdeck-preview'
         }
-      );
+      });
 
-      const menu = Menu.buildFromTemplate(template);
-      const hostWin = this.deps.getWindow() as BrowserWindow | null;
-      menu.popup({ window: hostWin ?? undefined });
-    });
+      const openExternal = this.deps.openExternal ?? ((target: string) => shell.openExternal(target));
+      view.webContents.setWindowOpenHandler(({ url: targetUrl }) => {
+        try {
+          const targetParsed = new URL(targetUrl);
+          if (targetParsed.protocol === 'http:' || targetParsed.protocol === 'https:') {
+            void openExternal(targetUrl);
+          }
+        } catch {
+          // Ignore invalid popup URLs
+        }
+        return { action: 'deny' };
+      });
+      view.webContents.on?.('will-navigate', (event: { preventDefault?: () => void }, targetUrl: string) => {
+        try {
+          const navParsed = new URL(targetUrl);
+          if (navParsed.protocol !== 'http:' && navParsed.protocol !== 'https:') {
+            event.preventDefault?.();
+          }
+        } catch {
+          event.preventDefault?.();
+        }
+      });
+      view.setBackgroundColor?.('#111113');
+      view.setBorderRadius?.(10);
 
-    this.view = view;
+      // Native right-click context menu inside Live Preview
+      view.webContents.on?.('context-menu', (_event: unknown, params: PreviewContextMenuParams) => {
+        const wc = view.webContents;
+        const currentUrl = wc.getURL?.() || this.activeUrl || url;
+        const template: MenuItemConstructorOptions[] = [];
+
+        if (wc.navigationHistory) {
+          template.push(
+            {
+              label: 'Back',
+              enabled: wc.navigationHistory.canGoBack(),
+              click: () => wc.navigationHistory?.goBack()
+            },
+            {
+              label: 'Forward',
+              enabled: wc.navigationHistory.canGoForward(),
+              click: () => wc.navigationHistory?.goForward()
+            }
+          );
+        }
+
+        template.push(
+          {
+            label: 'Reload',
+            click: () => wc.reload()
+          },
+          {
+            label: 'Hard Reload',
+            click: () => (wc.reloadIgnoringCache ? wc.reloadIgnoringCache() : wc.reload())
+          },
+          { type: 'separator' }
+        );
+
+        if (params.isEditable) {
+          template.push(
+            { label: 'Cut', click: () => wc.cut?.() },
+            { label: 'Copy', click: () => wc.copy?.() },
+            { label: 'Paste', click: () => wc.paste?.() },
+            { label: 'Select All', click: () => wc.selectAll?.() },
+            { type: 'separator' }
+          );
+        } else if (params.selectionText && params.selectionText.trim().length > 0) {
+          template.push(
+            { label: 'Copy', click: () => wc.copy?.() },
+            { type: 'separator' }
+          );
+        }
+
+        if (params.linkURL) {
+          template.push(
+            {
+              label: 'Open Link in Browser',
+              click: () => void openExternal(params.linkURL!)
+            },
+            {
+              label: 'Copy Link Address',
+              click: () => clipboard.writeText(params.linkURL!)
+            },
+            { type: 'separator' }
+          );
+        }
+
+        template.push(
+          {
+            label: 'Copy Page URL',
+            click: () => clipboard.writeText(currentUrl)
+          },
+          {
+            label: 'Open in External Browser',
+            click: () => void openExternal(currentUrl)
+          },
+          {
+            label: 'Snap Cover Artwork',
+            click: () => {
+              if (this.activeProjectId) {
+                void this.captureCover(this.activeProjectId).catch(() => {});
+              }
+            }
+          },
+          { type: 'separator' },
+          {
+            label: 'Inspect Element',
+            click: () => wc.inspectElement?.(params.x, params.y)
+          }
+        );
+
+        const menu = Menu.buildFromTemplate(template);
+        const hostWin = this.deps.getWindow() as BrowserWindow | null;
+        menu.popup({ window: hostWin ?? undefined });
+      });
+
+      this.view = view;
+    }
+
     this.activeProjectId = projectId;
     this.activeUrl = url;
     this.lastBounds = sanitizeBounds(bounds);
 
     if (!this.suspended) {
-      win.contentView.addChildView(view);
-      this.attached = true;
+      if (!this.attached) {
+        win.contentView.addChildView(view);
+        this.attached = true;
+      }
       view.setBounds(this.lastBounds);
     }
 
@@ -363,6 +415,12 @@ export class PreviewManager {
     if (!this.view) return;
     if (this.view.webContents.isDestroyed?.()) return;
     this.view.webContents.reload();
+  }
+
+  openDevTools(): void {
+    if (!this.view) return;
+    if (this.view.webContents.isDestroyed?.()) return;
+    this.view.webContents.openDevTools?.({ mode: 'detach' });
   }
 
   /**

@@ -113,6 +113,7 @@ export interface Project {
   rootPath: string | null;
   executablePath: string | null;
   url: string | null;
+  localPreviewUrl: string | null;
   gitRemote: string | null;
   launchTarget: LaunchTarget;
   playCommands: PlayCommand[];
@@ -170,6 +171,7 @@ export type CreateProjectInput = {
   rootPath?: string | null;
   executablePath?: string | null;
   url?: string | null;
+  localPreviewUrl?: string | null;
   gitRemote?: string | null;
   launchTarget?: LaunchTarget;
   playCommands?: PlayCommand[];

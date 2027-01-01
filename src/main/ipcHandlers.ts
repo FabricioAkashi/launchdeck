@@ -178,10 +178,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle('scanner:dismissSuggestion', (_e, rootPath: string, dismissed: boolean) => scanner.dismissSuggestion(rootPath, dismissed));
 
   // ---- Runtime / Processes ----
-  ipcMain.handle('process:launch', async (_e, projectId: string) => {
+  ipcMain.handle('process:launch', async (_e, projectId: string, options?: { forceLocal?: boolean }) => {
     const project = db.getProject(projectId);
     if (!project) throw new Error('Project not found');
-    return processManager.launchProject(project);
+    return processManager.launchProject(project, options);
   });
 
   ipcMain.handle('process:stop', (_e, projectId: string) => processManager.stopProject(projectId));
@@ -221,6 +221,9 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   });
   ipcMain.handle('preview:reload', () => {
     previewManager.reload();
+  });
+  ipcMain.handle('preview:inspect', () => {
+    previewManager.openDevTools();
   });
   ipcMain.handle('preview:captureCover', (_e, projectId: string) =>
     previewManager.captureCover(projectId)
@@ -414,6 +417,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     liveAgentSession.send(input.projectId, input.prompt, input));
   ipcMain.handle('agent:liveStop', (_e, projectId: string) => liveAgentSession.stop(projectId));
   ipcMain.handle('agent:liveEnd', (_e, projectId: string) => liveAgentSession.end(projectId));
+  ipcMain.handle('agent:liveEndAll', () => liveAgentSession.endAll());
   ipcMain.handle('agent:liveReset', (_e, projectId: string) => liveAgentSession.reset(projectId));
   ipcMain.handle('agent:getLiveState', (_e, projectId: string) => liveAgentSession.getState(projectId));
   ipcMain.handle('agent:getLiveStates', () => liveAgentSession.getActiveStates());
