@@ -3,6 +3,7 @@ import { dialog, ipcMain, shell, type BrowserWindow } from 'electron';
 import type {
   AgentDispatchMode,
   AppSettings,
+  AppSettingsUpdate,
   CreateProjectInput,
   CreatePromptInput,
   LockableProjectField,
@@ -27,6 +28,8 @@ import { buildMcpClientSnippet, type LaunchdeckMcpServer } from './services/mcpS
 import type { PreviewManager } from './services/previewManager';
 import { killWindowsPortProcess, type ProcessManager } from './services/processManager';
 import type { FolderScanner } from './services/scanner';
+import type { LiveAgentSessionService } from './services/liveAgentSession';
+import type { ReleaseNotesService } from './services/releaseNotes';
 import { captureWebScreenshot, fetchUrlMetadata } from './services/screenshotService';
 import type { UpdaterService } from './services/updater';
 
@@ -38,6 +41,8 @@ export interface IpcDeps {
   previewManager: PreviewManager;
   antigravityDiscovery: AntigravityDiscoveryService;
   agentBridge: AgentBridgeService;
+  liveAgentSession: LiveAgentSessionService;
+  releaseNotes: ReleaseNotesService;
   mcpServer: LaunchdeckMcpServer;
   updater: UpdaterService;
   setLaunchAtLogin: (enabled: boolean) => AppSettings;
@@ -54,6 +59,8 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     previewManager,
     antigravityDiscovery,
     agentBridge,
+    liveAgentSession,
+    releaseNotes,
     mcpServer,
     updater,
     setLaunchAtLogin,
@@ -350,7 +357,7 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   // ---- Settings & Backup ----
   ipcMain.handle('settings:get', () => db.getSettings());
-  ipcMain.handle('settings:update', (_e, partial: Partial<AppSettings>) => db.updateSettings(partial));
+  ipcMain.handle('settings:update', (_e, partial: AppSettingsUpdate) => db.updateSettings(partial));
   ipcMain.handle('settings:setLaunchAtLogin', (_e, enabled: boolean) => setLaunchAtLogin(enabled));
   ipcMain.handle('sync:listEvents', (_e, limit = 50) => db.listAgentSyncEvents(limit));
 
@@ -398,9 +405,22 @@ export function registerIpcHandlers(deps: IpcDeps): void {
 
   ipcMain.handle(
     'agent:dispatchPrompt',
-    (_e, projectId: string, promptId: string, mode: AgentDispatchMode, targetAgent?: string) =>
-      agentBridge.dispatchPrompt(projectId, promptId, mode, targetAgent)
+    (_e, projectId: string, promptId: string, mode: AgentDispatchMode, targetAgent?: string, liveOptions?: { model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) =>
+      agentBridge.dispatchPrompt(projectId, promptId, mode, targetAgent, liveOptions)
   );
+
+  ipcMain.handle('agent:getAvailability', () => liveAgentSession.getAvailability());
+  ipcMain.handle('agent:liveSend', (_e, input: { projectId: string; prompt: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) =>
+    liveAgentSession.send(input.projectId, input.prompt, input));
+  ipcMain.handle('agent:liveStop', (_e, projectId: string) => liveAgentSession.stop(projectId));
+  ipcMain.handle('agent:liveReset', (_e, projectId: string) => liveAgentSession.reset(projectId));
+  ipcMain.handle('agent:getLiveState', (_e, projectId: string) => liveAgentSession.getState(projectId));
+  ipcMain.handle('agent:getModels', () => liveAgentSession.getModels());
+  ipcMain.handle('agent:getUsage', () => liveAgentSession.getUsage());
+  ipcMain.handle('agent:runDraftsBatch', (_e, input: { projectId: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) =>
+    agentBridge.runDraftsBatch(input.projectId, input));
+  ipcMain.handle('releases:getHistory', (_e, input?: { refresh?: boolean }) => releaseNotes.getHistory(Boolean(input?.refresh)));
+  ipcMain.handle('releases:markSeen', (_e, version: string) => releaseNotes.markSeen(version));
 
   ipcMain.handle(
     'project:toggleFieldLock',

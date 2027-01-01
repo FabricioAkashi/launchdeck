@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { LaunchdeckAPI } from '../shared/ipc';
-import type { ProcessLogEntry, RunningProjectState, UpdateStatus } from '../shared/types';
+import type { LiveAgentState, ProcessLogEntry, RunningProjectState, UpdateStatus } from '../shared/types';
 
 const api: LaunchdeckAPI = {
   // Projects
@@ -87,8 +87,18 @@ const api: LaunchdeckAPI = {
 
   // Agent integration, field locks & local MCP
   discoverAntigravityWorkspaces: () => ipcRenderer.invoke('agent:discoverWorkspaces'),
-  dispatchPrompt: (projectId, promptId, mode, targetAgent) =>
-    ipcRenderer.invoke('agent:dispatchPrompt', projectId, promptId, mode, targetAgent),
+  dispatchPrompt: (projectId, promptId, mode, targetAgent, liveOptions) =>
+    ipcRenderer.invoke('agent:dispatchPrompt', projectId, promptId, mode, targetAgent, liveOptions),
+  getAgentAvailability: () => ipcRenderer.invoke('agent:getAvailability'),
+  sendLiveAgentPrompt: (input) => ipcRenderer.invoke('agent:liveSend', input),
+  stopLiveAgent: (projectId) => ipcRenderer.invoke('agent:liveStop', projectId),
+  resetLiveAgent: (projectId) => ipcRenderer.invoke('agent:liveReset', projectId),
+  getLiveAgentState: (projectId) => ipcRenderer.invoke('agent:getLiveState', projectId),
+  getAgentModels: () => ipcRenderer.invoke('agent:getModels'),
+  getAgentUsage: () => ipcRenderer.invoke('agent:getUsage'),
+  runPromptDraftsBatch: (input) => ipcRenderer.invoke('agent:runDraftsBatch', input),
+  getReleaseHistory: (refresh) => ipcRenderer.invoke('releases:getHistory', { refresh }),
+  markReleaseSeen: (version) => ipcRenderer.invoke('releases:markSeen', version),
   toggleProjectFieldLock: (projectId, field, locked) =>
     ipcRenderer.invoke('project:toggleFieldLock', projectId, field, locked),
   getMcpStatus: () => ipcRenderer.invoke('mcp:getStatus'),
@@ -128,6 +138,16 @@ const api: LaunchdeckAPI = {
     const handler = (_e: Electron.IpcRendererEvent, status: UpdateStatus) => cb(status);
     ipcRenderer.on('updater:status', handler);
     return () => ipcRenderer.removeListener('updater:status', handler);
+  },
+  onLiveAgentDelta: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, projectId: string, delta: string) => cb(projectId, delta);
+    ipcRenderer.on('agent:liveDelta', handler);
+    return () => ipcRenderer.removeListener('agent:liveDelta', handler);
+  },
+  onLiveAgentState: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, state: LiveAgentState) => cb(state);
+    ipcRenderer.on('agent:liveState', handler);
+    return () => ipcRenderer.removeListener('agent:liveState', handler);
   }
 };
 

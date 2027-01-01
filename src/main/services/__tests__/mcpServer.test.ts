@@ -273,7 +273,7 @@ describe('LaunchdeckMcpServer', () => {
     }
   });
 
-  it('executes upsert_project, set_media, log_session, and get_pending_prompts end-to-end and logs sync events', async () => {
+  it('executes upsert_project, set_media, and log_session end-to-end and logs sync events', async () => {
     const ctx = await createTestMcp();
     try {
       // 1. Upsert new project
@@ -331,43 +331,11 @@ describe('LaunchdeckMcpServer', () => {
       const logRes = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_log_session', {
         projectId,
         title: 'MCP Build Complete',
-        content: 'Added all 6 tools cleanly.'
+        content: 'Added the project tools cleanly.'
       });
       expect(logRes.status).toBe(200);
       const logPayload = JSON.parse(logRes.json.result.content[0].text);
       expect(logPayload.entry.source).toBe('agent');
-
-      // 5. Legacy prompt polling stays registered as a deprecation stub.
-      ctx.db.createPrompt({
-        projectId,
-        type: 'prompt',
-        title: 'Add dark mode toggle',
-        content: 'Please implement theme toggle.',
-      });
-
-      const pendingRes = await callMcpTool(
-        ctx.status.url,
-        ctx.token,
-        'launchdeck_get_pending_prompts',
-        {
-          projectId,
-          markAsSent: true,
-          agentName: 'Antigravity'
-        }
-      );
-      expect(pendingRes.status).toBe(200);
-      const pendingPayload = JSON.parse(pendingRes.json.result.content[0].text);
-      expect(pendingPayload).toMatchObject({ deprecated: true, prompts: [] });
-
-      // Subsequent poll returns 0
-      const pendingRes2 = await callMcpTool(
-        ctx.status.url,
-        ctx.token,
-        'launchdeck_get_pending_prompts',
-        { projectId }
-      );
-      const pendingPayload2 = JSON.parse(pendingRes2.json.result.content[0].text);
-      expect(pendingPayload2).toMatchObject({ deprecated: true, prompts: [] });
 
       // Sync events were logged
       const events = ctx.db.listAgentSyncEvents();

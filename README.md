@@ -43,11 +43,12 @@ Grab the latest Windows installer or portable build from **[GitHub Releases](htt
   - `launchdeck_upsert_project` (updates existing projects by default, respects user-locked fields, and creates only with `allowCreate: true`)
   - `launchdeck_set_media` (`filePath`, `imageUrl`, `base64Png`, or `captureFromUrl` with Live Preview capture reuse and automatic orphan PNG cleanup)
   - `launchdeck_log_session`
-  - `launchdeck_get_pending_prompts` (deprecated compatibility stub)
   - `launchdeck_control_project` (`start` / `stop` / `status`)
 - **`.launchdeck.json` Manifest Sync**: Optional per-repo manifest watched with SHA-256 change detection and per-field user locks (`lockedFields`).
 - **Sync Visibility**: Amber Copper unread indicators when an agent updates a project since you last viewed it, plus a 50-entry **Recent Sync Activity** log in Settings.
-- **Prompt Dispatch**: Send through Copy & Focus Antigravity, Open Terminal (`agy`), or Run Headless (`agy -p`), or save a local draft for later.
+- **Prompt Dispatch**: Send through Copy & Focus Antigravity, Open Terminal (`agy`), Run Headless (`agy -p`), or a persistent live `agy` session with streamed output, or save a local draft for later. Run saved drafts together in one live turn.
+- **Quota & Session Controls**: Optional quota visibility, model and effort selection, turn limits, idle worker cleanup, and explicit session stop/reset controls.
+- **What's New**: Release history with cached notes and a first-run summary after app updates.
 
 ### Windows Tray, Startup & Auto-Updates
 - **System Tray**: Minimize to tray on close while keeping running servers and the local MCP server alive.
@@ -134,7 +135,7 @@ Generates `resources/icon.png` (256×256), `resources/tray-icon.png` (32×32), a
 Tagging a commit with `v*` triggers `.github/workflows/release.yml` on `windows-latest`:
 
 ```bash
-git tag -a v0.2.1 -m "Launchdeck v0.2.1"
+git tag -a v0.3.0 -m "Launchdeck v0.3.0"
 git push origin main --follow-tags
 ```
 

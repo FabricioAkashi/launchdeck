@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
+  Copy,
   Code2,
   ExternalLink,
   FolderOpen,
@@ -10,7 +11,9 @@ import {
   Monitor,
   Radio,
   RotateCw,
+  RotateCcw,
   Send,
+  Square,
   Smartphone,
   Star,
   Terminal
@@ -36,6 +39,11 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     toggleFavorite,
     refreshProjects,
     previewSuspended,
+    agentAvailable,
+    agentModels,
+    agentUsage,
+    liveAgentStates,
+    refreshAgentModels,
     pendingPromptDraft,
     setPendingPromptDraft,
     pushToast
@@ -45,6 +53,11 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
   const [promptText, setPromptText] = useState('');
   const [dispatchMode, setDispatchMode] = useState<AgentDispatchMode>(settings.defaultDispatchMode);
   const [sendingPrompt, setSendingPrompt] = useState(false);
+  const [quotaNeedsConfirm, setQuotaNeedsConfirm] = useState(false);
+  const [liveDrawerExpanded, setLiveDrawerExpanded] = useState(false);
+  const [selectedModel, setSelectedModel] = useState(settings.liveAgent.defaultModel);
+  const [selectedEffort, setSelectedEffort] = useState(settings.liveAgent.defaultEffort);
+  const [preferSingleAgentHint, setPreferSingleAgentHint] = useState(settings.liveAgent.preferSingleAgentHint);
 
   // Opt-in Live Preview (WebContentsView) state — defaults to static Cover (0 MB overhead)
   const [previewMode, setPreviewMode] = useState<'cover' | 'live'>('cover');
@@ -58,12 +71,41 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
   const rafRef = useRef<number | null>(null);
 
   const running = runningStates[project.id];
+  const liveState = liveAgentStates[project.id];
+  const showLiveOutput = liveDrawerExpanded || liveState?.status === 'starting' || liveState?.status === 'streaming';
+  const lowestQuota = agentUsage?.supported && agentUsage.buckets.length
+    ? Math.min(...agentUsage.buckets.map((bucket) => bucket.remainingPercent))
+    : 100;
   const isRunning = Boolean(running);
   const git = gitByProject[project.id];
   const heroSrc = assetUrl(project.heroImage ?? project.coverImage);
   const liveUrl = running?.detectedUrls[0] ?? project.url;
   const statusMeta = STATUS_META[project.status];
   const installedTools = externalTools.filter((t) => t.detected && t.commandOrPath);
+
+  useEffect(() => {
+    if (settings.defaultDispatchMode === 'live_stream' && agentAvailable) setDispatchMode('live_stream');
+    else if (settings.defaultDispatchMode === 'live_stream' && !agentAvailable) setDispatchMode('clipboard_focus');
+    else setDispatchMode(settings.defaultDispatchMode);
+  }, [settings.defaultDispatchMode, agentAvailable]);
+
+  useEffect(() => {
+    setSelectedModel(settings.liveAgent.defaultModel);
+    setSelectedEffort(settings.liveAgent.defaultEffort);
+    setPreferSingleAgentHint(settings.liveAgent.preferSingleAgentHint);
+  }, [settings.liveAgent.defaultModel, settings.liveAgent.defaultEffort, settings.liveAgent.preferSingleAgentHint]);
+
+  useEffect(() => {
+    if (!agentAvailable) return;
+    void refreshAgentModels();
+    void window.launchdeck.getLiveAgentState(project.id).then((state) => {
+      if (state) useLauncherStore.getState().setLiveAgentState(state);
+    });
+  }, [agentAvailable, project.id, refreshAgentModels]);
+
+  useEffect(() => {
+    if (liveState?.status === 'starting' || liveState?.status === 'streaming') setLiveDrawerExpanded(true);
+  }, [liveState?.status]);
 
   // Consume error tail / external prompt drafts into the bottom docked Agent Prompt bar
   useEffect(() => {
@@ -225,9 +267,13 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     }
   };
 
-  const submitQuickPrompt = async (saveOnly = false) => {
+  const submitQuickPrompt = async (saveOnly = false, quotaConfirmed = false) => {
     const text = promptText.trim();
     if (!text || sendingPrompt) return;
+    if (!saveOnly && !quotaConfirmed && agentUsage?.supported && agentUsage.buckets.length > 0 && lowestQuota < settings.liveAgent.quotaWarnThreshold) {
+      setQuotaNeedsConfirm(true);
+      return;
+    }
     setSendingPrompt(true);
     try {
       const firstLine = text.split('\n').find((l) => l.trim().length > 0)?.trim() ?? text;
@@ -247,9 +293,11 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
         project.id,
         entry.id,
         dispatchMode,
-        'antigravity'
+        'antigravity',
+        { model: selectedModel || undefined, effort: selectedEffort, preferSingleAgentHint }
       );
       setPromptText('');
+      setQuotaNeedsConfirm(false);
       pushToast(res.message, 'success');
       if (dispatchMode === 'cli_headless') {
         setActiveDetailTab('logs');
@@ -655,12 +703,27 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
           onSubmit={handleQuickPromptSubmit}
           className="shrink-0 p-3 pt-2.5 border-t border-white/[0.055] bg-[#19191D]"
         >
+          {dispatchMode === 'live_stream' && agentAvailable && (liveState || liveDrawerExpanded) && (
+            <section className="mb-2 rounded-[10px] bg-[#111113] border border-white/[0.055] overflow-hidden">
+              <div className="h-8 px-2.5 flex items-center justify-between text-[11px] text-[#9297A3]">
+                <button type="button" onClick={() => setLiveDrawerExpanded((open) => !open)} className="font-medium text-[#EAECEF]">Live Output · {liveState?.status ?? 'idle'}</button>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono">Turn {liveState?.turnCount ?? 0}/{liveState?.maxTurns ?? settings.liveAgent.maxTurns}</span>
+                  {liveState?.lastTurnUsage && <span className="font-mono">+{liveState.lastTurnUsage.inputTokens.toLocaleString()} in · {liveState.lastTurnUsage.outputTokens.toLocaleString()} out</span>}
+                  {liveState?.conversationId && <button type="button" title="Copy session ID" onClick={() => void navigator.clipboard.writeText(liveState.conversationId!)}><Copy className="w-3 h-3" aria-hidden="true" /></button>}
+              {(liveState?.status === 'starting' || liveState?.status === 'streaming') && <button type="button" title="Stop agent" onClick={() => void window.launchdeck.stopLiveAgent(project.id)}><Square className="w-3 h-3" aria-hidden="true" /></button>}
+                  <button type="button" title="Reset session" onClick={() => void window.launchdeck.resetLiveAgent(project.id)}><RotateCcw className="w-3 h-3" aria-hidden="true" /></button>
+                </div>
+              </div>
+              {showLiveOutput && <pre className="max-h-[180px] overflow-y-auto px-2.5 pb-2.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-[#C2C6CE]">{liveState?.streamBuffer || liveState?.lastError || 'Send a prompt to start a live session.'}</pre>}
+            </section>
+          )}
           <div className="rounded-[12px] bg-[#25252C] p-1.5 pl-3 flex items-end gap-2">
             <textarea
               ref={promptInputRef}
               rows={isMultilinePrompt ? 4 : 1}
               value={promptText}
-              onChange={(e) => setPromptText(e.target.value)}
+              onChange={(e) => { setPromptText(e.target.value); setQuotaNeedsConfirm(false); }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey && (!isMultilinePrompt || e.ctrlKey || e.metaKey)) {
                   e.preventDefault();
@@ -683,7 +746,16 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
               <option value="clipboard_focus">Antigravity</option>
               <option value="cli_terminal">Terminal</option>
               <option value="cli_headless">Headless</option>
+              {agentAvailable && <option value="live_stream">Live session</option>}
             </select>
+
+            {dispatchMode === 'live_stream' && agentAvailable && <>
+              <select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} aria-label="Agent model" className="h-8 max-w-[120px] px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3]">
+                <option value="">Default model</option>{agentModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+              </select>
+              <select value={selectedEffort} onChange={(e) => setSelectedEffort(e.target.value as typeof selectedEffort)} aria-label="Agent effort" className="h-8 px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3]"><option value="low">Low</option><option value="medium">Med</option><option value="high">High</option></select>
+              <label title="Adds a prompt preference asking the agent not to spawn subagents" className="flex items-center gap-1 text-[10px] text-[#9297A3]"><input type="checkbox" checked={preferSingleAgentHint} onChange={(e) => setPreferSingleAgentHint(e.target.checked)} className="accent-[#E07A38]" />Single agent hint</label>
+            </>}
 
             <button
               type="submit"
@@ -691,7 +763,7 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
               className="ld-press h-8 px-3.5 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-40 shrink-0"
             >
               <Send className="w-3.5 h-3.5" aria-hidden="true" />
-              Send
+              {liveState?.status === 'streaming' ? 'Sending…' : 'Send'}
             </button>
             <button
               type="button"
@@ -702,6 +774,8 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
               Save Draft
             </button>
           </div>
+          {!agentAvailable && settings.defaultDispatchMode === 'live_stream' && <p className="mt-1.5 text-[10px] text-[#646975]">Live sessions need the Antigravity CLI. Set its path in Settings or use Copy & Focus.</p>}
+          {quotaNeedsConfirm && agentUsage?.supported && <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#E5A93B]"><span>Quota at {Math.round(lowestQuota)}% — Send anyway?</span><button type="button" onClick={() => void submitQuickPrompt(false, true)} className="underline underline-offset-2">Send anyway</button></div>}
         </form>
       </div>
 

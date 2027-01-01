@@ -3,6 +3,7 @@ import path from 'path';
 import { app, BrowserWindow, clipboard, Menu, shell } from 'electron';
 import { registerIpcHandlers } from './ipcHandlers';
 import { AgentBridgeService } from './services/agentBridge';
+import { LiveAgentSessionService } from './services/liveAgentSession';
 import { AntigravityDiscoveryService } from './services/antigravityDiscovery';
 import { AssetStore, registerAssetSchemePrivileges } from './services/assetStore';
 import { LaunchdeckDatabase } from './services/database';
@@ -10,6 +11,7 @@ import { ManifestSyncService } from './services/manifestSync';
 import { LaunchdeckMcpServer } from './services/mcpServer';
 import { PreviewManager } from './services/previewManager';
 import { ProcessManager } from './services/processManager';
+import { ReleaseNotesService } from './services/releaseNotes';
 import { FolderScanner } from './services/scanner';
 import { captureWebScreenshot } from './services/screenshotService';
 import { TrayManager } from './services/tray';
@@ -27,6 +29,7 @@ let scanner: FolderScanner | null = null;
 let mcpServer: LaunchdeckMcpServer | null = null;
 let updaterService: UpdaterService | null = null;
 let trayManager: TrayManager | null = null;
+let liveAgentSession: LiveAgentSessionService | null = null;
 let lowMemoryTrayTimer: NodeJS.Timeout | null = null;
 
 function clearLowMemoryTrayTimer(): void {
@@ -250,11 +253,17 @@ app.whenReady().then(async () => {
 
   const antigravityDiscovery = new AntigravityDiscoveryService(db, assets);
   const manifestSync = new ManifestSyncService(db, assets, refreshTrayAndNotifyProjects);
+  liveAgentSession = new LiveAgentSessionService({
+    db,
+    onState: (state) => sendToRenderer('agent:liveState', state),
+    onDelta: (projectId, delta) => sendToRenderer('agent:liveDelta', projectId, delta)
+  });
   const agentBridge = new AgentBridgeService({
     db,
     processManager,
     writeClipboard: (text) => clipboard.writeText(text),
-    notifyProjectsChanged: refreshTrayAndNotifyProjects
+    notifyProjectsChanged: refreshTrayAndNotifyProjects,
+    liveAgentSession
   });
 
   previewManager = new PreviewManager({
@@ -299,6 +308,7 @@ app.whenReady().then(async () => {
       previewManager?.destroy();
       await Promise.all([
         processManager?.stopAll(),
+        liveAgentSession?.stopAll(),
         scanner?.stopAll(),
         mcpServer?.stop()
       ]);
@@ -306,6 +316,7 @@ app.whenReady().then(async () => {
       trayManager?.destroy();
     }
   });
+  const releaseNotes = new ReleaseNotesService({ db, getVersion: () => updaterService?.getVersion() ?? app.getVersion() });
 
   registerIpcHandlers({
     db,
@@ -315,6 +326,8 @@ app.whenReady().then(async () => {
     previewManager,
     antigravityDiscovery,
     agentBridge,
+    liveAgentSession,
+    releaseNotes,
     mcpServer,
     updater: updaterService,
     setLaunchAtLogin: applyLaunchAtLoginSetting,
@@ -349,12 +362,13 @@ app.on('before-quit', async (event) => {
     isQuitting = true;
   }
   const needsAsyncCleanup =
-    (processManager?.getRunningStates().length ?? 0) > 0 || Boolean(mcpServer?.getStatus().running);
+    (processManager?.getRunningStates().length ?? 0) > 0 || Boolean(mcpServer?.getStatus().running) || Boolean(liveAgentSession?.hasActiveSessions());
   if (needsAsyncCleanup) {
     event.preventDefault();
     try {
-      await Promise.all([
+      await Promise.allSettled([
         processManager?.stopAll(),
+        liveAgentSession?.stopAll(),
         scanner?.stopAll(),
         mcpServer?.stop()
       ]);

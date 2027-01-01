@@ -158,6 +158,23 @@ describe('LaunchdeckDatabase', () => {
     freshDb.close();
   });
 
+  it('hydrates live-agent and release settings when importing a v0.2.1 backup', async () => {
+    const db = await LaunchdeckDatabase.open(makeTempDbPath());
+    const backup = db.exportBackup();
+    delete (backup.settings as Partial<typeof backup.settings>).liveAgent;
+    delete (backup.settings as Partial<typeof backup.settings>).lastSeenReleaseVersion;
+    delete (backup.settings as Partial<typeof backup.settings>).cachedReleases;
+
+    db.importBackup(backup);
+    expect(db.getSettings().liveAgent).toMatchObject({
+      cliPath: '', defaultModel: '', defaultEffort: 'low', preferSingleAgentHint: true,
+      approvalMode: 'accept-edits', idleMinutes: 8, maxTurns: 8, quotaWarnThreshold: 15
+    });
+    expect(db.getSettings().lastSeenReleaseVersion).toBeNull();
+    expect(db.getSettings().cachedReleases).toEqual([]);
+    db.close();
+  });
+
   it('preserves lockedFields during agent metadata and media merges', async () => {
     const db = await LaunchdeckDatabase.open(makeTempDbPath());
     const project = db.createProject({

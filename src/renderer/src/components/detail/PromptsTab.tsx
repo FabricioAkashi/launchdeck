@@ -34,6 +34,11 @@ const DISPATCH_OPTIONS: Array<{ mode: AgentDispatchMode; label: string; desc: st
     mode: 'cli_headless',
     label: 'Run Headless (agy -p)',
     desc: 'Executes non-interactively and streams output to Logs'
+  },
+  {
+    mode: 'live_stream',
+    label: 'Live Agent Session',
+    desc: 'Streams a persistent Antigravity CLI session into Launchdeck'
   }
 ];
 
@@ -78,7 +83,7 @@ function renderSourceBadge(entry: PromptEntry) {
 }
 
 export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
-  const { settings, setActiveDetailTab, pushToast } = useLauncherStore();
+  const { settings, agentAvailable, agentUsage, setActiveDetailTab, pushToast } = useLauncherStore();
   const [entries, setEntries] = useState<PromptEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [typeFilter, setTypeFilter] = useState<'all' | PromptEntryType>('all');
@@ -87,12 +92,16 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [dispatchMenuOpen, setDispatchMenuOpen] = useState(false);
   const [dispatching, setDispatching] = useState(false);
+  const [confirmBatchQuota, setConfirmBatchQuota] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const [draftType, setDraftType] = useState<PromptEntryType>('prompt');
   const [draftTitle, setDraftTitle] = useState('');
   const [draftContent, setDraftContent] = useState('');
   const [draftChatUrl, setDraftChatUrl] = useState('');
+  const batchRemaining = agentUsage?.supported && agentUsage.buckets.length
+    ? Math.round(Math.min(...agentUsage.buckets.map((bucket) => bucket.remainingPercent)))
+    : 100;
 
   const loadEntries = async () => {
     setLoading(true);
@@ -206,6 +215,32 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
     pushToast(`Copied ${drafts.length} draft${drafts.length === 1 ? '' : 's'}.`, 'success');
   };
 
+  const handleRunDrafts = async (quotaConfirmed = false) => {
+    const remaining = agentUsage?.supported && agentUsage.buckets.length
+      ? Math.min(...agentUsage.buckets.map((bucket) => bucket.remainingPercent))
+      : 100;
+    if (!quotaConfirmed && agentUsage?.supported && agentUsage.buckets.length && remaining < settings.liveAgent.quotaWarnThreshold) {
+      setConfirmBatchQuota(true);
+      return;
+    }
+    setDispatching(true);
+    try {
+      const result = await window.launchdeck.runPromptDraftsBatch({
+        projectId: project.id,
+        model: settings.liveAgent.defaultModel || undefined,
+        effort: settings.liveAgent.defaultEffort,
+        preferSingleAgentHint: settings.liveAgent.preferSingleAgentHint
+      });
+      await loadEntries();
+      setConfirmBatchQuota(false);
+      pushToast(`Completed ${result.sentCount} draft${result.sentCount === 1 ? '' : 's'} in one live turn.`, 'success');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : String(err), 'error');
+    } finally {
+      setDispatching(false);
+    }
+  };
+
   const toggleDone = async (entry: PromptEntry) => {
     const updated = await window.launchdeck.updatePrompt(entry.id, { dispatchStatus: entry.dispatchStatus === 'done' ? 'draft' : 'done' });
     setEntries((prev) => prev.map((item) => item.id === updated.id ? updated : item));
@@ -261,6 +296,8 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
         </div>
 
         <div className="flex items-center gap-1.5">
+          {confirmBatchQuota && <span className="text-[10px] text-[#E5A93B]">Quota at {batchRemaining}% — Send anyway?</span>}
+          {agentAvailable && entries.filter((entry) => entry.dispatchStatus === 'draft').length > 0 && <button type="button" disabled={dispatching} onClick={() => void handleRunDrafts(confirmBatchQuota)} className="h-8 px-2.5 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-xs text-[#111113] font-semibold disabled:opacity-50">{dispatching ? 'Running…' : confirmBatchQuota ? 'Send anyway' : `Run Drafts (${entries.filter((entry) => entry.dispatchStatus === 'draft').length})`}</button>}
           {entries.some((entry) => entry.dispatchStatus === 'draft') && <button type="button" onClick={() => void handleCopyAllDrafts()} className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"><Copy className="w-3.5 h-3.5" aria-hidden="true" />Copy All Drafts</button>}
           <button type="button" onClick={startNew} className="h-8 px-3 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 transition-colors"><Plus className="w-3.5 h-3.5" aria-hidden="true" />New Entry</button>
         </div>
@@ -452,7 +489,7 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
 
                     {dispatchMenuOpen && (
                       <div className="ld-enter-popover absolute right-0 top-full mt-1.5 w-72 rounded-[12px] bg-[#25252C] border border-white/[0.06] shadow-2xl py-1 z-30">
-                        {DISPATCH_OPTIONS.map((opt) => (
+                        {DISPATCH_OPTIONS.filter((opt) => opt.mode !== 'live_stream' || agentAvailable).map((opt) => (
                           <button
                             key={opt.mode}
                             type="button"
