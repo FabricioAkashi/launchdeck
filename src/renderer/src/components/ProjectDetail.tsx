@@ -225,7 +225,7 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     }
   };
 
-  const submitQuickPrompt = async () => {
+  const submitQuickPrompt = async (saveOnly = false) => {
     const text = promptText.trim();
     if (!text || sendingPrompt) return;
     setSendingPrompt(true);
@@ -238,6 +238,11 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
         title,
         content: text
       });
+      if (saveOnly) {
+        setPromptText('');
+        pushToast('Saved draft to Prompts & Notes.', 'success');
+        return;
+      }
       const res = await window.launchdeck.dispatchPrompt(
         project.id,
         entry.id,
@@ -676,7 +681,6 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
               className="h-8 px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3] hover:text-[#EAECEF] shrink-0"
             >
               <option value="clipboard_focus">Antigravity</option>
-              <option value="mcp_queue">Queue MCP</option>
               <option value="cli_terminal">Terminal</option>
               <option value="cli_headless">Headless</option>
             </select>
@@ -688,6 +692,14 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
             >
               <Send className="w-3.5 h-3.5" aria-hidden="true" />
               Send
+            </button>
+            <button
+              type="button"
+              disabled={sendingPrompt || !promptText.trim()}
+              onClick={() => void submitQuickPrompt(true)}
+              className="h-8 px-2.5 rounded-[9px] bg-[#19191D] hover:bg-[#111113] text-[#9297A3] hover:text-[#EAECEF] text-xs disabled:opacity-40 shrink-0"
+            >
+              Save Draft
             </button>
           </div>
         </form>

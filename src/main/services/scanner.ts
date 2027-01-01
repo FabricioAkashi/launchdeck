@@ -1,12 +1,13 @@
 import fs from 'fs';
 import path from 'path';
 import chokidar, { type FSWatcher } from 'chokidar';
-import type { WatchedFolder } from '../../shared/types';
+import type { ProjectSuggestion, WatchedFolder } from '../../shared/types';
 import type { AntigravityDiscoveryService } from './antigravityDiscovery';
 import type { AssetStore } from './assetStore';
 import type { LaunchdeckDatabase } from './database';
 import { detectProjectInFolder, isLikelyProjectFolder } from './detector';
 import type { ManifestSyncService } from './manifestSync';
+import { canonicalizePath } from '../utils/canonicalize';
 
 const IGNORED_DIRS = new Set([
   'node_modules',
@@ -81,16 +82,13 @@ export class FolderScanner {
     });
 
     watcher.on('addDir', (dirPath) => {
-      const parent = path.resolve(path.dirname(dirPath)).toLowerCase();
-      const root = path.resolve(folder.path).toLowerCase();
+      const parent = canonicalizePath(path.dirname(dirPath));
+      const root = canonicalizePath(folder.path);
       if (parent !== root) return;
       const base = path.basename(dirPath).toLowerCase();
       if (IGNORED_DIRS.has(base) || base.startsWith('.')) return;
-      const added = this.registerDiscoveredDir(dirPath, folder.id);
-      if (added) {
-        void this.manifestSync?.syncProjectFolder(dirPath);
-        this.onProjectsChanged();
-      }
+      if (this.db.findProjectByRootPath(dirPath)) void this.manifestSync?.syncProjectFolder(dirPath);
+      else if (isLikelyProjectFolder(dirPath)) this.onProjectsChanged();
     });
 
     const handleManifestEvent = (filePath: string) => {
@@ -128,78 +126,96 @@ export class FolderScanner {
         const lower = entry.name.toLowerCase();
         if (IGNORED_DIRS.has(lower) || lower.startsWith('.')) continue;
         const fullDir = path.join(folder.path, entry.name);
-        if (this.registerDiscoveredDir(fullDir, folder.id)) {
-          addedCount++;
-        }
-        void this.manifestSync?.syncProjectFolder(fullDir);
+        if (this.db.findProjectByRootPath(fullDir)) void this.manifestSync?.syncProjectFolder(fullDir);
+        else if (isLikelyProjectFolder(fullDir)) addedCount++;
       }
     } catch {
       // Ignore unreadable directories
-    }
-    if (addedCount > 0) {
-      this.onProjectsChanged();
     }
     return addedCount;
   }
 
   rescanAll(): number {
-    let total = 0;
     for (const folder of this.db.listWatchedFolders()) {
-      total += this.scanFolder(folder);
+      this.scanFolder(folder);
     }
 
     if (this.antigravityDiscovery && this.db.getSettings().autoDiscoverAntigravity) {
-      const agyRes = this.antigravityDiscovery.scan();
-      total += agyRes.discoveredCount;
-      for (const dir of agyRes.paths) {
-        void this.manifestSync?.syncProjectFolder(dir);
-      }
-      if (agyRes.discoveredCount > 0) {
-        this.onProjectsChanged();
-      }
+      this.antigravityDiscovery.scan();
     }
 
-    return total;
+    return this.getSuggestions().length;
   }
 
-  private registerDiscoveredDir(dirPath: string, watchedFolderId: string): boolean {
-    if (this.db.findProjectByRootPath(dirPath)) return false;
-    if (!isLikelyProjectFolder(dirPath)) return false;
-
-    const detected = detectProjectInFolder(dirPath);
-    let savedCover: string | null = null;
-    if (detected.detectedCoverPath) {
-      savedCover = this.assets.saveFromFile(detected.detectedCoverPath, 'cover');
+  getSuggestions(includeDismissed = false): ProjectSuggestion[] {
+    const roots = new Map<string, ProjectSuggestion['source']>();
+    for (const folder of this.db.listWatchedFolders()) {
+      if (!fs.existsSync(folder.path)) continue;
+      try {
+        for (const entry of fs.readdirSync(folder.path, { withFileTypes: true })) {
+          if (!entry.isDirectory() || IGNORED_DIRS.has(entry.name.toLowerCase()) || entry.name.startsWith('.')) continue;
+          const full = path.join(folder.path, entry.name);
+          if (isLikelyProjectFolder(full)) roots.set(canonicalizePath(full)!, 'watched_folder');
+        }
+      } catch { /* unreadable watched folder */ }
     }
-
-    const created = this.db.createProject({
-      name: detected.name,
-      kind: detected.kind,
-      status: 'wip',
-      description: detected.description,
-      rootPath: detected.rootPath,
-      executablePath: detected.executablePath,
-      playCommands: detected.playCommands,
-      secondaryActions: detected.secondaryActions,
-      aiTools: detected.aiTools,
-      techStack: detected.techStack,
-      coverImage: savedCover,
-      heroImage: savedCover,
-      accentColor: detected.accentColor,
-      discoveredFrom: watchedFolderId
+    if (this.antigravityDiscovery && this.db.getSettings().autoDiscoverAntigravity) {
+      for (const full of this.antigravityDiscovery.scan().paths) {
+        const key = canonicalizePath(full);
+        if (key && !roots.has(key)) roots.set(key, 'antigravity');
+      }
+    }
+    const existing = new Set(this.db.listProjects(true).map((p) => canonicalizePath(p.rootPath)).filter(Boolean));
+    const dismissed = new Set(this.db.getSettings().dismissedSuggestionPaths);
+    return [...roots].filter(([key]) => !existing.has(key) && (includeDismissed || !dismissed.has(key))).map(([rootPath, source]) => {
+      const detected = detectProjectInFolder(rootPath);
+      return { name: detected.name, rootPath: detected.rootPath, source, detectedStack: detected.techStack, gitRemote: this.readGitRemote(rootPath), dismissed: dismissed.has(rootPath) };
     });
+  }
 
-    for (const spec of detected.repoSpecFiles) {
-      this.db.createPrompt({
-        projectId: created.id,
-        type: 'spec',
-        title: spec.title,
-        content: spec.content,
-        source: 'repo_file',
-        sourceFilePath: spec.filePath
-      });
-    }
+  addSuggestion(rootPath: string): ReturnType<LaunchdeckDatabase['createProject']> {
+    const key = canonicalizePath(rootPath);
+    if (!key) throw new Error('Invalid project path.');
+    const existing = this.db.findProjectByRootPath(key);
+    if (existing) return existing;
+    if (!isLikelyProjectFolder(key)) throw new Error('This folder no longer looks like a project.');
+    const detected = detectProjectInFolder(key);
+    const savedCover = detected.detectedCoverPath ? this.assets.saveFromFile(detected.detectedCoverPath, 'cover') : null;
+    const settings = this.db.getSettings();
+    const created = this.db.createProject({
+      name: detected.name, kind: detected.kind, status: 'wip', description: detected.description,
+      rootPath: detected.rootPath, executablePath: detected.executablePath, gitRemote: this.readGitRemote(key),
+      playCommands: detected.playCommands, secondaryActions: detected.secondaryActions,
+      aiTools: detected.aiTools, techStack: detected.techStack, coverImage: savedCover, heroImage: savedCover,
+      accentColor: detected.accentColor, discoveredFrom: 'suggestion'
+    });
+    for (const spec of detected.repoSpecFiles) this.db.createPrompt({
+      projectId: created.id, type: 'spec', title: spec.title, content: spec.content,
+      source: 'repo_file', sourceFilePath: spec.filePath
+    });
+    this.db.updateSettings({ dismissedSuggestionPaths: settings.dismissedSuggestionPaths.filter((p) => p !== key) });
+    void this.manifestSync?.syncProjectFolder(key);
+    this.onProjectsChanged();
+    return created;
+  }
 
-    return true;
+  dismissSuggestion(rootPath: string, dismissed: boolean): void {
+    const key = canonicalizePath(rootPath);
+    if (!key) return;
+    const values = new Set(this.db.getSettings().dismissedSuggestionPaths);
+    if (dismissed) values.add(key); else values.delete(key);
+    this.db.updateSettings({ dismissedSuggestionPaths: [...values] });
+  }
+
+  private readGitRemote(rootPath: string): string | null {
+    try {
+      let gitDir = path.join(rootPath, '.git');
+      if (fs.statSync(gitDir).isFile()) {
+        const target = fs.readFileSync(gitDir, 'utf8').match(/^gitdir:\s*(.+)$/im)?.[1]?.trim();
+        if (!target) return null;
+        gitDir = path.resolve(rootPath, target);
+      }
+      return fs.readFileSync(path.join(gitDir, 'config'), 'utf8').match(/\[remote "origin"\][\s\S]*?^\s*url\s*=\s*(.+)$/im)?.[1]?.trim() ?? null;
+    } catch { return null; }
   }
 }

@@ -37,7 +37,7 @@ describe('AgentBridgeService', () => {
     expect(buildCliHeadlessCommand('claude', 'Run check')).toBe('claude -p "Run check"');
   });
 
-  it('transitions prompt dispatchStatus draft -> queued -> sent across mcp_queue and clipboard_focus', async () => {
+  it('transitions prompt dispatchStatus draft -> sent through clipboard_focus', async () => {
     const dir = makeTempDir();
     const db = await LaunchdeckDatabase.open(path.join(dir, 'test.db'));
     const pm = new ProcessManager(db, {
@@ -69,11 +69,6 @@ describe('AgentBridgeService', () => {
       content: 'Migrate to session cookies.'
     });
     expect(prompt.dispatchStatus).toBe('draft');
-
-    // Queue for MCP pickup
-    const queuedRes = await bridge.dispatchPrompt(project.id, prompt.id, 'mcp_queue', 'antigravity');
-    expect(queuedRes.prompt.dispatchStatus).toBe('queued');
-    expect(db.listPendingPrompts(project.id)).toHaveLength(1);
 
     // Clipboard focus marks sent and copies formatted Markdown
     const clipRes = await bridge.dispatchPrompt(project.id, prompt.id, 'clipboard_focus', 'antigravity');

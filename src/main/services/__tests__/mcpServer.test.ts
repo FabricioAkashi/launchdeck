@@ -280,6 +280,7 @@ describe('LaunchdeckMcpServer', () => {
       const upsertRes = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_upsert_project', {
         rootPath: ctx.projDir,
         name: 'MCP Agent App',
+        allowCreate: true,
         description: 'Created over local MCP',
         status: 'prototype',
         techStack: ['TypeScript', 'MCP']
@@ -336,13 +337,12 @@ describe('LaunchdeckMcpServer', () => {
       const logPayload = JSON.parse(logRes.json.result.content[0].text);
       expect(logPayload.entry.source).toBe('agent');
 
-      // 5. Queue prompt and fetch via launchdeck_get_pending_prompts(markAsSent: true)
-      const queued = ctx.db.createPrompt({
+      // 5. Legacy prompt polling stays registered as a deprecation stub.
+      ctx.db.createPrompt({
         projectId,
         type: 'prompt',
         title: 'Add dark mode toggle',
         content: 'Please implement theme toggle.',
-        dispatchStatus: 'queued'
       });
 
       const pendingRes = await callMcpTool(
@@ -357,9 +357,7 @@ describe('LaunchdeckMcpServer', () => {
       );
       expect(pendingRes.status).toBe(200);
       const pendingPayload = JSON.parse(pendingRes.json.result.content[0].text);
-      expect(pendingPayload.prompts).toHaveLength(1);
-      expect(pendingPayload.prompts[0].id).toBe(queued.id);
-      expect(pendingPayload.prompts[0].dispatchStatus).toBe('sent');
+      expect(pendingPayload).toMatchObject({ deprecated: true, prompts: [] });
 
       // Subsequent poll returns 0
       const pendingRes2 = await callMcpTool(
@@ -369,7 +367,7 @@ describe('LaunchdeckMcpServer', () => {
         { projectId }
       );
       const pendingPayload2 = JSON.parse(pendingRes2.json.result.content[0].text);
-      expect(pendingPayload2.prompts).toHaveLength(0);
+      expect(pendingPayload2).toMatchObject({ deprecated: true, prompts: [] });
 
       // Sync events were logged
       const events = ctx.db.listAgentSyncEvents();
@@ -379,5 +377,35 @@ describe('LaunchdeckMcpServer', () => {
     } finally {
       await ctx.cleanup();
     }
+  });
+
+  it('updates by normalized Windows path and requires explicit project creation', async () => {
+    const ctx = await createTestMcp();
+    try {
+      const project = ctx.db.createProject({ name: 'Existing', kind: 'code', rootPath: ctx.projDir });
+      const updated = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_upsert_project', {
+        rootPath: ctx.projDir.replace(/\\/g, '/').toUpperCase(),
+        name: 'Updated Existing'
+      });
+      const updatedPayload = JSON.parse(updated.json.result.content[0].text);
+      expect(updatedPayload.created).toBe(false);
+      expect(ctx.db.listProjects(true)).toHaveLength(1);
+      expect(ctx.db.getProject(project.id)?.name).toBe('Updated Existing');
+
+      const miss = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_upsert_project', {
+        rootPath: path.join(ctx.projDir, 'unknown-child'),
+        name: 'Unknown'
+      });
+      expect(JSON.parse(miss.json.result.content[0].text)).toMatchObject({ ok: false, reason: 'not_found' });
+      expect(ctx.db.listProjects(true)).toHaveLength(1);
+
+      const created = await callMcpTool(ctx.status.url, ctx.token, 'launchdeck_upsert_project', {
+        rootPath: path.join(ctx.projDir, 'unknown-child'),
+        name: 'Explicitly Created',
+        allowCreate: true
+      });
+      expect(JSON.parse(created.json.result.content[0].text).created).toBe(true);
+      expect(ctx.db.listProjects(true)).toHaveLength(2);
+    } finally { await ctx.cleanup(); }
   });
 });

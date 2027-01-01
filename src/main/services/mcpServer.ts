@@ -131,10 +131,10 @@ export function buildMcpClientSnippet(status: McpServerStatus): {
 
   const agentRulesMarkdown = [
     '## Launchdeck Sync Rules',
-    '- When creating or making major progress on a project, call `launchdeck_upsert_project` with the project `rootPath`, `name`, concise `description`, `status`, `techStack`, `aiTools`, and any live `url`.',
+    '- Update existing projects with `launchdeck_upsert_project` using an exact `projectId` or `rootPath`; it does not create projects unless you explicitly pass `allowCreate: true`.',
     '- When a dev server or production URL is running and visually ready, call `launchdeck_set_media` with `captureFromUrl` (or a generated thumbnail) so Launchdeck shows real artwork.',
     '- After completing a milestone, call `launchdeck_log_session` with a concise summary of what changed.',
-    '- At the start of a session, call `launchdeck_get_pending_prompts` to check if the user queued any prompts from Launchdeck.'
+    '- Prompts are dispatched directly by the user; `launchdeck_get_pending_prompts` is deprecated and returns no prompts.'
   ].join('\n');
 
   return { mcpConfigJson, agentRulesMarkdown };
@@ -174,7 +174,7 @@ export class LaunchdeckMcpServer {
     // 1. launchdeck_list_projects
     server.tool(
       'launchdeck_list_projects',
-      'List all visible Launchdeck projects with running status and queued prompt counts.',
+      'List all visible Launchdeck projects with running status and legacy queued prompt counts.',
       {},
       async () => {
         const projects = this.deps.db.listProjects(false);
@@ -215,6 +215,8 @@ export class LaunchdeckMcpServer {
       {
         projectId: z.string().optional(),
         rootPath: z.string().optional(),
+        gitRemote: z.string().optional(),
+        allowCreate: z.boolean().optional().default(false),
         name: z.string().min(1).max(120).optional(),
         description: z.string().max(4000).optional(),
         status: z.enum(['idea', 'prototype', 'wip', 'shipped', 'archived']).optional(),
@@ -252,15 +254,15 @@ export class LaunchdeckMcpServer {
       },
       async (args) => {
         // Validate manifest-compatible subset via shared Zod schema
-        const { projectId, rootPath, ...manifestFields } = args;
+        const { projectId, rootPath, gitRemote, allowCreate, ...manifestFields } = args;
         launchdeckManifestSchema.parse(manifestFields);
-
-        let existing: Project | null = null;
-        if (projectId) {
-          existing = this.deps.db.getProject(projectId);
-        }
-        if (!existing && rootPath) {
-          existing = this.deps.db.findProjectByRootPath(rootPath);
+        const match = this.deps.db.findMatchingProject({ projectId, rootPath, gitRemote, url: manifestFields.url });
+        const existing: Project | null = match.status === 'matched' ? match.project : null;
+        if (!existing && (match.status === 'ambiguous' || !allowCreate)) {
+          const candidates = match.status === 'matched' ? [] : match.candidates;
+          const reason = match.status === 'matched' ? 'not_found' : match.status;
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: false, reason, candidates,
+            message: match.status === 'ambiguous' ? 'Multiple projects match; pass an exact projectId.' : 'No existing project matched. Pass an exact projectId or set allowCreate: true.' }, null, 2) }] };
         }
 
         const normalizedCommands: PlayCommand[] | undefined = manifestFields.playCommands?.map(
@@ -297,6 +299,7 @@ export class LaunchdeckMcpServer {
             rootPath: rootPath ? path.resolve(rootPath) : null,
             executablePath: detected?.executablePath ?? null,
             url: manifestFields.url ?? null,
+            gitRemote: gitRemote ?? null,
             playCommands: normalizedCommands ?? detected?.playCommands ?? [],
             secondaryActions: normalizedSecondary ?? detected?.secondaryActions ?? [],
             aiTools: manifestFields.aiTools ?? (detected?.aiTools.length ? detected.aiTools : ['Antigravity']),
@@ -342,6 +345,7 @@ export class LaunchdeckMcpServer {
         if (normalizedSecondary !== undefined) patch.secondaryActions = normalizedSecondary;
 
         const result = this.deps.db.mergeAgentProjectUpdate(existing.id, patch);
+        if (gitRemote !== undefined) this.deps.db.updateProject(existing.id, { gitRemote });
         this.deps.db.recordAgentSyncEvent({
           projectId: result.project.id,
           projectName: result.project.name,
@@ -376,7 +380,8 @@ export class LaunchdeckMcpServer {
       'launchdeck_set_media',
       'Set a project cover or hero artwork from a project filePath, remote imageUrl, base64Png, or live captureFromUrl.',
       {
-        projectId: z.string().min(1),
+        projectId: z.string().min(1).optional(),
+        rootPath: z.string().optional(),
         target: z.enum(['cover', 'hero']),
         filePath: z.string().optional(),
         imageUrl: z.string().url().optional(),
@@ -384,8 +389,12 @@ export class LaunchdeckMcpServer {
         captureFromUrl: z.string().url().optional()
       },
       async (args) => {
-        const project = this.deps.db.getProject(args.projectId);
-        if (!project) throw new Error(`Project not found: ${args.projectId}`);
+        if (!args.projectId && !args.rootPath) throw new Error('Provide projectId or rootPath.');
+        const match = this.deps.db.findMatchingProject({ projectId: args.projectId, rootPath: args.rootPath });
+        if (match.status !== 'matched') {
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: false, reason: match.status, candidates: match.candidates }) }] };
+        }
+        const project = match.project;
 
         const lockField: LockableProjectField = args.target === 'cover' ? 'coverImage' : 'heroImage';
         if (project.lockedFields.includes(lockField)) {
@@ -491,15 +500,20 @@ export class LaunchdeckMcpServer {
       'launchdeck_log_session',
       'Append a Markdown session note, spec, or prompt entry to a project in Launchdeck.',
       {
-        projectId: z.string().min(1),
+        projectId: z.string().min(1).optional(),
+        rootPath: z.string().optional(),
         title: z.string().min(1).max(160),
         content: z.string().max(50_000),
         chatUrl: z.string().url().optional(),
         type: z.enum(['prompt', 'spec', 'chat_link', 'idea']).optional()
       },
       async (args) => {
-        const project = this.deps.db.getProject(args.projectId);
-        if (!project) throw new Error(`Project not found: ${args.projectId}`);
+        if (!args.projectId && !args.rootPath) throw new Error('Provide projectId or rootPath.');
+        const match = this.deps.db.findMatchingProject({ projectId: args.projectId, rootPath: args.rootPath });
+        if (match.status !== 'matched') {
+          return { content: [{ type: 'text', text: JSON.stringify({ ok: false, reason: match.status, candidates: match.candidates }) }] };
+        }
+        const project = match.project;
 
         const entry = this.deps.db.createPrompt({
           projectId: project.id,
@@ -530,26 +544,15 @@ export class LaunchdeckMcpServer {
     // 5. launchdeck_get_pending_prompts
     server.tool(
       'launchdeck_get_pending_prompts',
-      'Fetch prompts queued by the user in Launchdeck for agent pickup, optionally marking them sent.',
+      'Deprecated. Prompt queueing was removed in Launchdeck v0.2.1.',
       {
         projectId: z.string().optional(),
         markAsSent: z.boolean().optional(),
         agentName: z.string().optional()
       },
       async (args) => {
-        const pending = this.deps.db.listPendingPrompts(args.projectId);
-        const shouldMark = args.markAsSent !== false;
-        const results = shouldMark
-          ? pending.map((p) => this.deps.db.markPromptStatus(p.id, 'sent', args.agentName ?? 'mcp-agent'))
-          : pending;
-
-        if (shouldMark && results.length > 0) {
-          this.deps.notifyProjectsChanged();
-        }
-
-        return {
-          content: [{ type: 'text', text: JSON.stringify({ prompts: results }, null, 2) }]
-        };
+        return { content: [{ type: 'text', text: JSON.stringify({ deprecated: true, prompts: [],
+          message: 'Prompt queueing was removed in v0.2.1; prompts are now dispatched directly from Launchdeck.' }) }] };
       }
     );
 

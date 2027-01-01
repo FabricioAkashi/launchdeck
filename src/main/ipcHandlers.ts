@@ -162,6 +162,13 @@ export function registerIpcHandlers(deps: IpcDeps): void {
     db.removeWatchedFolder(id);
   });
   ipcMain.handle('watched:rescan', () => ({ addedCount: scanner.rescanAll() }));
+  ipcMain.handle('scanner:getSuggestions', (_e, includeDismissed = false) => scanner.getSuggestions(includeDismissed));
+  ipcMain.handle('scanner:addSuggestion', (_e, rootPath: string) => {
+    const project = scanner.addSuggestion(rootPath);
+    notifyProjectsChanged();
+    return project;
+  });
+  ipcMain.handle('scanner:dismissSuggestion', (_e, rootPath: string, dismissed: boolean) => scanner.dismissSuggestion(rootPath, dismissed));
 
   // ---- Runtime / Processes ----
   ipcMain.handle('process:launch', async (_e, projectId: string) => {

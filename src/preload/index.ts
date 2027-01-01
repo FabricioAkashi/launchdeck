@@ -32,6 +32,9 @@ const api: LaunchdeckAPI = {
   addWatchedFolder: (folderPath) => ipcRenderer.invoke('watched:add', folderPath),
   removeWatchedFolder: (id) => ipcRenderer.invoke('watched:remove', id),
   rescanWatchedFolders: () => ipcRenderer.invoke('watched:rescan'),
+  getProjectSuggestions: (includeDismissed) => ipcRenderer.invoke('scanner:getSuggestions', includeDismissed),
+  addProjectSuggestion: (rootPath) => ipcRenderer.invoke('scanner:addSuggestion', rootPath),
+  dismissProjectSuggestion: (rootPath, dismissed) => ipcRenderer.invoke('scanner:dismissSuggestion', rootPath, dismissed),
 
   // Processes
   launchProject: (projectId) => ipcRenderer.invoke('process:launch', projectId),

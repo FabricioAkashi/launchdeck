@@ -36,6 +36,7 @@ export default function App() {
     });
     const offProjects = window.launchdeck.onProjectsChanged(() => {
       void refreshProjects();
+      void useLauncherStore.getState().refreshSuggestionCount();
     });
     const offTray = window.launchdeck.onTrayNavigate((projectId) => {
       selectProject(projectId);

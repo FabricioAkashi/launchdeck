@@ -6,9 +6,9 @@ export type ProjectStatus = 'idea' | 'prototype' | 'wip' | 'shipped' | 'archived
 
 export type PromptEntryType = 'prompt' | 'spec' | 'chat_link' | 'idea';
 
-export type PromptDispatchStatus = 'draft' | 'queued' | 'sent' | 'done';
+export type PromptDispatchStatus = 'draft' | 'sent' | 'done';
 
-export type AgentDispatchMode = 'cli_terminal' | 'cli_headless' | 'clipboard_focus' | 'mcp_queue';
+export type AgentDispatchMode = 'cli_terminal' | 'cli_headless' | 'clipboard_focus';
 
 export type PromptSource = 'user' | 'agent' | 'repo_file';
 
@@ -52,6 +52,7 @@ export interface Project {
   rootPath: string | null;
   executablePath: string | null;
   url: string | null;
+  gitRemote: string | null;
   launchTarget: LaunchTarget;
   playCommands: PlayCommand[];
   secondaryActions: SecondaryAction[];
@@ -108,6 +109,7 @@ export type CreateProjectInput = {
   rootPath?: string | null;
   executablePath?: string | null;
   url?: string | null;
+  gitRemote?: string | null;
   launchTarget?: LaunchTarget;
   playCommands?: PlayCommand[];
   secondaryActions?: SecondaryAction[];
@@ -180,6 +182,15 @@ export interface WatchedFolder {
   createdAt: string;
 }
 
+export interface ProjectSuggestion {
+  name: string;
+  rootPath: string;
+  source: 'watched_folder' | 'antigravity';
+  detectedStack: string[];
+  gitRemote: string | null;
+  dismissed: boolean;
+}
+
 export interface ExternalToolConfig {
   id: string;
   name: string;
@@ -212,6 +223,7 @@ export interface AppSettings {
   mcpConfig: McpServerConfig;
   toolOverrides: Record<string, string>;
   customTools: Array<{ id: string; name: string; commandOrPath: string }>;
+  dismissedSuggestionPaths: string[];
 }
 
 export interface DispatchPromptResult {

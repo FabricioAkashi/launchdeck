@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { FolderOpen, Gamepad2, Globe, Loader2, Terminal, X } from 'lucide-react';
-import type { DetectedProjectConfig, PlayCommand, ProjectKind, ProjectStatus } from '@shared/types';
+import type { DetectedProjectConfig, PlayCommand, ProjectKind, ProjectStatus, ProjectSuggestion } from '@shared/types';
 import { useLauncherStore } from '../store/useLauncherStore';
 
 export const AddProjectModal: React.FC = () => {
-  const { addModalOpen, setAddModalOpen, refreshProjects, selectProject, pushToast } =
+  const { addModalOpen, setAddModalOpen, refreshProjects, refreshSuggestionCount, selectProject, pushToast } =
     useLauncherStore();
 
   const [mode, setMode] = useState<ProjectKind>('code');
@@ -20,6 +20,8 @@ export const AddProjectModal: React.FC = () => {
   const [aiTool, setAiTool] = useState('');
   const [fetchingMeta, setFetchingMeta] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [suggestions, setSuggestions] = useState<ProjectSuggestion[]>([]);
+  const [showDismissed, setShowDismissed] = useState(false);
 
   const reset = () => {
     setMode('code');
@@ -37,12 +39,30 @@ export const AddProjectModal: React.FC = () => {
 
   useEffect(() => {
     if (!addModalOpen) return;
+    void window.launchdeck.getProjectSuggestions(true).then((items) => { setSuggestions(items); void refreshSuggestionCount(); });
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setAddModalOpen(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [addModalOpen, setAddModalOpen]);
+
+  const handleAddSuggestion = async (suggestion: ProjectSuggestion) => {
+    try {
+      const project = await window.launchdeck.addProjectSuggestion(suggestion.rootPath);
+      await refreshProjects();
+      await refreshSuggestionCount();
+      selectProject(project.id);
+      setAddModalOpen(false);
+      pushToast(`Added "${project.name}" to Launchdeck.`, 'success');
+    } catch (err) { pushToast(err instanceof Error ? err.message : String(err), 'error'); }
+  };
+
+  const handleDismissSuggestion = async (suggestion: ProjectSuggestion, dismissed: boolean) => {
+    await window.launchdeck.dismissProjectSuggestion(suggestion.rootPath, dismissed);
+    setSuggestions((prev) => prev.map((item) => item.rootPath === suggestion.rootPath ? { ...item, dismissed } : item));
+    await refreshSuggestionCount();
+  };
 
   if (!addModalOpen) return null;
 
@@ -77,6 +97,37 @@ export const AddProjectModal: React.FC = () => {
     if (!name.trim()) {
       const base = picked.split(/[\\/]/).pop()?.replace(/\.[^.]+$/, '') ?? 'App';
       setName(base);
+    }
+  };
+
+  const handleDrop = async (event: React.DragEvent<HTMLDivElement>) => {
+    const dropped = event.dataTransfer.files[0] as (File & { path?: string }) | undefined;
+    const fullPath = dropped?.path;
+    if (!fullPath) return;
+    event.preventDefault();
+    try {
+      if (/\.exe$/i.test(fullPath)) {
+        const base = fullPath.split(/[\\/]/).pop()?.replace(/\.exe$/i, '') || 'App';
+        const project = await window.launchdeck.createProject({ name: base, kind: 'executable', executablePath: fullPath });
+        await refreshProjects();
+        selectProject(project.id);
+      } else {
+        const project = await window.launchdeck.addProjectSuggestion(fullPath);
+        await refreshProjects();
+        await refreshSuggestionCount();
+        selectProject(project.id);
+      }
+      setAddModalOpen(false);
+      pushToast('Added dropped project to Launchdeck.', 'success');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/\.exe$/i.test(fullPath)) {
+        setMode('executable'); setExecutablePath(fullPath); setName(fullPath.split(/[\\/]/).pop()?.replace(/\.exe$/i, '') || 'App');
+      } else {
+        setMode('code'); setRootPath(fullPath);
+        try { const info = await window.launchdeck.detectFolder(fullPath); setDetected(info); setName(info.name); setDescription(info.description); setCommand(info.playCommands[0]?.command ?? ''); } catch { /* retain dropped path */ }
+      }
+      pushToast(message, 'error');
     }
   };
 
@@ -172,7 +223,11 @@ export const AddProjectModal: React.FC = () => {
         if (e.target === e.currentTarget) setAddModalOpen(false);
       }}
     >
-      <div className="ld-enter-modal w-full max-w-xl rounded-[16px] bg-[#19191D] border border-white/[0.06] shadow-2xl overflow-hidden">
+      <div
+        className="ld-enter-modal w-full max-w-xl rounded-[16px] bg-[#19191D] border border-white/[0.06] shadow-2xl overflow-hidden"
+        onDragOver={(event) => event.preventDefault()}
+        onDrop={(event) => void handleDrop(event)}
+      >
         <div className="px-5 py-4 border-b border-white/[0.055] flex items-center justify-between">
           <h2 id="add-project-title" className="text-base font-semibold text-[#EAECEF]">
             Add Project
@@ -188,6 +243,31 @@ export const AddProjectModal: React.FC = () => {
         </div>
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
+          <section className="rounded-[12px] bg-[#202026] p-3 space-y-2">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold text-[#EAECEF]">Suggested Projects</h3>
+              <button type="button" onClick={() => setShowDismissed((v) => !v)} className="text-[10px] text-[#9297A3] hover:text-[#EAECEF]">
+                {showDismissed ? 'Hide dismissed' : `Show dismissed (${suggestions.filter((s) => s.dismissed).length})`}
+              </button>
+            </div>
+            {suggestions.filter((s) => showDismissed || !s.dismissed).length === 0 ? (
+              <p className="text-[11px] text-[#777C88]">No new project folders found. Watched folders and Antigravity workspaces appear here.</p>
+            ) : suggestions.filter((s) => showDismissed || !s.dismissed).slice(0, 5).map((suggestion) => (
+              <div key={suggestion.rootPath} className="flex items-center gap-2 rounded-[9px] bg-[#19191D] px-2.5 py-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-xs text-[#EAECEF] truncate">{suggestion.name}</div>
+                  <div className="text-[10px] text-[#777C88] truncate" title={suggestion.rootPath}>{suggestion.rootPath}</div>
+                </div>
+                {suggestion.dismissed ? (
+                  <button type="button" onClick={() => void handleDismissSuggestion(suggestion, false)} className="text-[10px] text-[#E07A38]">Restore</button>
+                ) : <>
+                  <button type="button" onClick={() => void handleDismissSuggestion(suggestion, true)} className="text-[10px] text-[#9297A3]">Dismiss</button>
+                  <button type="button" onClick={() => void handleAddSuggestion(suggestion)} className="h-7 px-2 rounded-[7px] bg-[#E07A38] text-[#111113] text-[10px] font-semibold">+ Add</button>
+                </>}
+              </div>
+            ))}
+          </section>
+
           {/* Kind Tabs */}
           <div className="grid grid-cols-3 gap-1.5 p-1 rounded-[12px] bg-[#111113]">
             {(

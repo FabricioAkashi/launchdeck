@@ -18,7 +18,7 @@ Grab the latest Windows installer or portable build from **[GitHub Releases](htt
 ## Features
 
 ### Universal Project Library
-- **Hybrid Discovery**: Watch root folders for auto-detection (Node, Vite, Next.js, Python/`.venv`, monorepo multi-command pairs, Unity/Godot/binaries), import recent Antigravity workspaces automatically, or add hosted URLs and executables manually.
+- **Intentional Discovery**: Watch root folders and find Antigravity workspaces as suggestions in **Add Project**. Add only the projects you want in your library, or add hosted URLs and executables manually.
 - **One-Click RUN (`Local | URL`)**: Launch multi-command dev servers, compiled executables, or switch any deployed local project to open its live URL directly.
 - **Process Manager & Live Logs**: Real-time ANSI-colored console output, automatic `localhost` URL detection, inline `EADDRINUSE` port conflict detection with 1-click **Free Port & Restart**, clean Windows process-tree shutdown (`taskkill /T /F`), and idle-gated playtime tracking.
 - **Right-Click Context Menus & `Ctrl+K` Palette**: Quick Run/Stop/Restart, Open in IDE, Copy Path/URL, and instant fuzzy search across projects.
@@ -40,14 +40,14 @@ Grab the latest Windows installer or portable build from **[GitHub Releases](htt
 ### Agent & Local MCP Integration
 - **Local Loopback MCP Server**: Runs strictly on `127.0.0.1:48215/mcp` with loopback `Host`/`Origin` enforcement, constant-time Bearer token auth, and payload/path-traversal guards.
   - `launchdeck_list_projects`
-  - `launchdeck_upsert_project` (respects user-locked fields)
+  - `launchdeck_upsert_project` (updates existing projects by default, respects user-locked fields, and creates only with `allowCreate: true`)
   - `launchdeck_set_media` (`filePath`, `imageUrl`, `base64Png`, or `captureFromUrl` with Live Preview capture reuse and automatic orphan PNG cleanup)
   - `launchdeck_log_session`
-  - `launchdeck_get_pending_prompts`
+  - `launchdeck_get_pending_prompts` (deprecated compatibility stub)
   - `launchdeck_control_project` (`start` / `stop` / `status`)
 - **`.launchdeck.json` Manifest Sync**: Optional per-repo manifest watched with SHA-256 change detection and per-field user locks (`lockedFields`).
 - **Sync Visibility**: Amber Copper unread indicators when an agent updates a project since you last viewed it, plus a 50-entry **Recent Sync Activity** log in Settings.
-- **4-Mode Prompt Dispatch**: Copy & Focus Antigravity, Queue for MCP Pickup, Open Terminal (`agy`), or Run Headless (`agy -p`).
+- **Prompt Dispatch**: Send through Copy & Focus Antigravity, Open Terminal (`agy`), or Run Headless (`agy -p`), or save a local draft for later.
 
 ### Windows Tray, Startup & Auto-Updates
 - **System Tray**: Minimize to tray on close while keeping running servers and the local MCP server alive.

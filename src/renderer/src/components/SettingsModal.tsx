@@ -80,8 +80,8 @@ export const SettingsModal: React.FC = () => {
     const picked = await window.launchdeck.pickFolder();
     if (!picked) return;
     const { addedCount } = await window.launchdeck.addWatchedFolder(picked);
-    await Promise.all([refreshWatchedFolders(), refreshProjects()]);
-    pushToast(`Added watched folder (${addedCount} projects discovered).`, 'success');
+    await Promise.all([refreshWatchedFolders(), useLauncherStore.getState().refreshSuggestionCount()]);
+    pushToast(`Added watched folder (${addedCount} project suggestions found).`, 'success');
   };
 
   const handleRemoveWatched = async (id: string) => {
@@ -141,8 +141,8 @@ export const SettingsModal: React.FC = () => {
       await refreshProjects();
       pushToast(
         res.discoveredCount > 0
-          ? `Imported ${res.discoveredCount} workspace(s) from Antigravity.`
-          : 'No new Antigravity workspaces found.',
+          ? `Found ${res.discoveredCount} Antigravity project suggestion(s). Open Add Project to review.`
+          : 'No new Antigravity project suggestions found.',
         res.discoveredCount > 0 ? 'success' : 'info'
       );
     } catch (err) {
@@ -300,7 +300,7 @@ export const SettingsModal: React.FC = () => {
               <div>
                 <h3 className="text-sm font-semibold text-[#EAECEF]">Watched Project Folders</h3>
                 <p className="text-xs text-[#646975]">
-                  Auto-discover new AI projects inside these root directories.
+                  New folders appear in Add Project suggestions for review before entering your library.
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -383,7 +383,7 @@ export const SettingsModal: React.FC = () => {
                 <span>
                   <span className="font-medium block">Auto-discover Antigravity workspaces</span>
                   <span className="text-[11px] text-[#646975]">
-                    Imports recent Antigravity project folders on startup and Rescan.
+                    Adds recent workspaces to Suggestions in Add Project; nothing enters the library until you add it.
                   </span>
                 </span>
               </label>
@@ -394,7 +394,7 @@ export const SettingsModal: React.FC = () => {
                 onClick={() => void handleImportAntigravityNow()}
                 className="h-8 px-3 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] disabled:opacity-50"
               >
-                {importingAgy ? 'Scanning...' : 'Import Now'}
+                {importingAgy ? 'Scanning...' : 'Find Suggestions'}
               </button>
             </div>
 
@@ -410,9 +410,6 @@ export const SettingsModal: React.FC = () => {
               >
                 <option value="clipboard_focus" className="bg-[#19191D]">
                   Copy & Focus Antigravity
-                </option>
-                <option value="mcp_queue" className="bg-[#19191D]">
-                  Queue for MCP Pickup
                 </option>
                 <option value="cli_terminal" className="bg-[#19191D]">
                   Open Terminal (agy)

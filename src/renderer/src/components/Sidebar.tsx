@@ -35,6 +35,7 @@ export const Sidebar: React.FC = () => {
     searchQuery,
     setSearchQuery,
     setAddModalOpen,
+    suggestionCount,
     openProjectContextMenu,
     refreshCollections,
     pushToast
@@ -204,9 +205,10 @@ export const Sidebar: React.FC = () => {
           onClick={() => setAddModalOpen(true)}
           title="Add Project"
           aria-label="Add Project"
-          className="mt-1 w-9 h-9 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] flex items-center justify-center transition-colors shrink-0"
+          className="relative mt-1 w-9 h-9 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] flex items-center justify-center transition-colors shrink-0"
         >
           <Plus className="w-4 h-4" aria-hidden="true" />
+          {suggestionCount > 0 && <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-[#E5A93B] ring-2 ring-[#19191D]" />}
         </button>
       </aside>
     );
@@ -389,10 +391,11 @@ export const Sidebar: React.FC = () => {
           <button
             type="button"
             onClick={() => setAddModalOpen(true)}
-            className="ld-press w-full h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-[#EAECEF] text-xs font-medium flex items-center justify-center gap-1.5"
+            className="ld-press relative w-full h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-[#EAECEF] text-xs font-medium flex items-center justify-center gap-1.5"
           >
             <Plus className="w-3.5 h-3.5 text-[#E07A38]" aria-hidden="true" />
             Add Project
+            {suggestionCount > 0 && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-[#E5A93B]" />}
           </button>
         </div>
       </nav>
