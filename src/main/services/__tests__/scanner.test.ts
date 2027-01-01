@@ -6,10 +6,11 @@ import { AssetStore } from '../assetStore';
 import { LaunchdeckDatabase } from '../database';
 import { detectProjectInFolder, isLikelyProjectFolder } from '../detector';
 import { FolderScanner } from '../scanner';
+import { canonicalizePath } from '../../utils/canonicalize';
 
 const tempDirs: string[] = [];
 function tempDir() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ld-scan-'));
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'ld-scan-')));
   tempDirs.push(dir);
   return dir;
 }
@@ -60,7 +61,7 @@ describe('FolderScanner recursive multi-root suggestions', () => {
 
     const suggestions = scanner.getSuggestions();
     expect(suggestions).toHaveLength(1);
-    expect(suggestions[0].rootPath.toLowerCase()).toBe(path.resolve(monoRoot).toLowerCase());
+    expect(canonicalizePath(suggestions[0].rootPath)).toBe(canonicalizePath(monoRoot));
     db.close();
   });
 
@@ -90,10 +91,10 @@ describe('FolderScanner recursive multi-root suggestions', () => {
 
     const scanner = new FolderScanner(db, assets, () => {});
     const suggestions = scanner.getSuggestions();
-    const paths = suggestions.map((s) => path.resolve(s.rootPath).toLowerCase()).sort();
+    const paths = suggestions.map((s) => canonicalizePath(s.rootPath)).sort();
 
     expect(paths).toEqual(
-      [path.resolve(depth2).toLowerCase(), path.resolve(depth3).toLowerCase()].sort()
+      [canonicalizePath(depth2), canonicalizePath(depth3)].sort()
     );
     expect(suggestions.find((s) => s.rootPath.toLowerCase().includes('rojogame'))?.detectedStack).toContain('Roblox / Rojo');
     expect(suggestions.find((s) => s.rootPath.toLowerCase().includes('csharptool'))?.detectedStack).toContain('C#');
@@ -111,8 +112,9 @@ describe('FolderScanner recursive multi-root suggestions', () => {
 
     const realReaddir = fs.readdirSync.bind(fs);
     const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const lockedKey = canonicalizePath(lockedDir);
     vi.spyOn(fs, 'readdirSync').mockImplementation(((target: fs.PathLike, options?: any) => {
-      if (path.resolve(String(target)).toLowerCase() === path.resolve(lockedDir).toLowerCase()) {
+      if (canonicalizePath(String(target)) === lockedKey) {
         const err = new Error('EACCES: permission denied') as NodeJS.ErrnoException;
         err.code = 'EACCES';
         throw err;
@@ -127,7 +129,7 @@ describe('FolderScanner recursive multi-root suggestions', () => {
 
     const suggestions = scanner.getSuggestions();
     expect(suggestions).toHaveLength(1);
-    expect(suggestions[0].rootPath.toLowerCase()).toBe(path.resolve(goodDir).toLowerCase());
+    expect(canonicalizePath(suggestions[0].rootPath)).toBe(canonicalizePath(goodDir));
     expect(warnSpy).toHaveBeenCalled();
     db.close();
   });
