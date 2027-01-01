@@ -26,11 +26,6 @@ const DISPATCH_OPTIONS: Array<{ mode: AgentDispatchMode; label: string; desc: st
     desc: 'Copies Markdown prompt and opens project in Antigravity'
   },
   {
-    mode: 'mcp_queue',
-    label: 'Queue for MCP Pickup',
-    desc: 'Marks prompt queued for launchdeck_get_pending_prompts'
-  },
-  {
     mode: 'cli_terminal',
     label: 'Open Terminal (agy)',
     desc: 'Launches Windows Terminal with interactive agy session'
@@ -43,12 +38,8 @@ const DISPATCH_OPTIONS: Array<{ mode: AgentDispatchMode; label: string; desc: st
 ];
 
 function renderDispatchBadge(entry: PromptEntry) {
-  if (entry.dispatchStatus === 'queued') {
-    return (
-      <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#2E261A] text-[#E5A93B]">
-        Queued
-      </span>
-    );
+  if (entry.dispatchStatus === 'draft') {
+    return <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#2E261A] text-[#E5A93B]">Draft</span>;
   }
   if (entry.dispatchStatus === 'sent') {
     return (
@@ -208,6 +199,18 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
     setTimeout(() => setCopiedId(null), 1600);
   };
 
+  const handleCopyAllDrafts = async () => {
+    const drafts = entries.filter((entry) => entry.dispatchStatus === 'draft');
+    if (drafts.length === 0) return;
+    await navigator.clipboard.writeText(drafts.map((entry) => `# ${entry.title}\n\n${entry.content}`).join('\n\n---\n\n'));
+    pushToast(`Copied ${drafts.length} draft${drafts.length === 1 ? '' : 's'}.`, 'success');
+  };
+
+  const toggleDone = async (entry: PromptEntry) => {
+    const updated = await window.launchdeck.updatePrompt(entry.id, { dispatchStatus: entry.dispatchStatus === 'done' ? 'draft' : 'done' });
+    setEntries((prev) => prev.map((item) => item.id === updated.id ? updated : item));
+  };
+
   const handleDispatch = async (entry: PromptEntry, mode: AgentDispatchMode) => {
     setDispatchMenuOpen(false);
     setDispatching(true);
@@ -257,14 +260,10 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
           ))}
         </div>
 
-        <button
-          type="button"
-          onClick={startNew}
-          className="h-8 px-3 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 transition-colors"
-        >
-          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-          New Entry
-        </button>
+        <div className="flex items-center gap-1.5">
+          {entries.some((entry) => entry.dispatchStatus === 'draft') && <button type="button" onClick={() => void handleCopyAllDrafts()} className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"><Copy className="w-3.5 h-3.5" aria-hidden="true" />Copy All Drafts</button>}
+          <button type="button" onClick={startNew} className="h-8 px-3 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 transition-colors"><Plus className="w-3.5 h-3.5" aria-hidden="true" />New Entry</button>
+        </div>
       </div>
 
       {/* Split Layout */}
@@ -485,6 +484,8 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                     )}
                     Copy
                   </button>
+
+                  <button type="button" onClick={() => void toggleDone(selectedEntry)} className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF]">{selectedEntry.dispatchStatus === 'done' ? 'Reopen Draft' : 'Mark Done'}</button>
 
                   <button
                     type="button"

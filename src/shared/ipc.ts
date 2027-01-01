@@ -17,6 +17,7 @@ import type {
   PreviewBounds,
   ProcessLogEntry,
   Project,
+  ProjectSuggestion,
   PromptEntry,
   RunningProjectState,
   SecondaryAction,
@@ -56,6 +57,9 @@ export interface LaunchdeckAPI {
   addWatchedFolder: (folderPath: string) => Promise<{ folder: WatchedFolder; addedCount: number }>;
   removeWatchedFolder: (id: string) => Promise<void>;
   rescanWatchedFolders: () => Promise<{ addedCount: number }>;
+  getProjectSuggestions: (includeDismissed?: boolean) => Promise<ProjectSuggestion[]>;
+  addProjectSuggestion: (rootPath: string) => Promise<Project>;
+  dismissProjectSuggestion: (rootPath: string, dismissed: boolean) => Promise<void>;
 
   // Process Launching & Runtime
   launchProject: (projectId: string) => Promise<RunningProjectState | null>;

@@ -179,11 +179,7 @@ export const OverviewTab: React.FC<{ project: Project }> = ({ project }) => {
                       >
                         {entry.source === 'agent' ? 'Agent Log' : meta.label}
                       </span>
-                      {entry.dispatchStatus === 'queued' && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#2E261A] text-[#E5A93B]">
-                          Queued
-                        </span>
-                      )}
+                      {entry.dispatchStatus === 'draft' && <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#2E261A] text-[#E5A93B]">Draft</span>}
                     </div>
                     <span className="font-mono text-[10px] text-[#646975]">
                       {formatRelativeDate(entry.updatedAt)}

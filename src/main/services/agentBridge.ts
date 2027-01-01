@@ -69,15 +69,6 @@ export class AgentBridgeService {
     const cliName: 'agy' | 'claude' =
       targetAgent.toLowerCase().includes('claude') ? 'claude' : 'agy';
 
-    if (mode === 'mcp_queue') {
-      const updated = this.deps.db.markPromptStatus(prompt.id, 'queued', targetAgent);
-      return {
-        prompt: updated,
-        mode,
-        message: 'Queued prompt for MCP agent pickup (launchdeck_get_pending_prompts).'
-      };
-    }
-
     if (mode === 'clipboard_focus') {
       this.deps.writeClipboard(payload);
       let focused = false;
@@ -115,6 +106,10 @@ export class AgentBridgeService {
     if (mode === 'cli_terminal') {
       const { executable, args } = buildCliTerminalArgs(project.rootPath, cliName, payload);
       const child = spawn(executable, args, { detached: true, stdio: 'ignore' });
+      await new Promise<void>((resolve, reject) => {
+        child.once('spawn', () => resolve());
+        child.once('error', reject);
+      });
       child.unref();
       const updated = this.deps.db.markPromptStatus(prompt.id, 'sent', cliName);
       return {

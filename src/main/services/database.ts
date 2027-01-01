@@ -25,6 +25,20 @@ import {
   type WatchedFolder,
   pickDeterministicAccent
 } from '../../shared/types';
+import { canonicalizeGitRemote, canonicalizePath, canonicalizeUrl } from '../utils/canonicalize';
+
+export type ProjectMatchResult =
+  | { status: 'matched'; project: Project }
+  | { status: 'not_found'; candidates: Array<Pick<Project, 'id' | 'name' | 'rootPath'>> }
+  | { status: 'ambiguous'; candidates: Array<Pick<Project, 'id' | 'name' | 'rootPath'>> };
+
+export interface ProjectMatchInput {
+  id?: string;
+  projectId?: string;
+  rootPath?: string | null;
+  url?: string | null;
+  gitRemote?: string | null;
+}
 
 const require = createRequire(import.meta.url);
 
@@ -68,7 +82,8 @@ function createDefaultSettings(): AppSettings {
       token: generateMcpToken()
     },
     toolOverrides: {},
-    customTools: []
+    customTools: [],
+    dismissedSuggestionPaths: []
   };
 }
 
@@ -84,9 +99,7 @@ const backupSchema = z.object({
     launchAtLogin: z.boolean().optional(),
     lowMemoryTrayMode: z.boolean().optional(),
     autoDiscoverAntigravity: z.boolean().optional(),
-    defaultDispatchMode: z
-      .enum(['cli_terminal', 'cli_headless', 'clipboard_focus', 'mcp_queue'])
-      .optional(),
+    defaultDispatchMode: z.enum(['cli_terminal', 'cli_headless', 'clipboard_focus', 'mcp_queue']).optional(),
     mcpConfig: z
       .object({
         enabled: z.boolean(),
@@ -103,7 +116,8 @@ const backupSchema = z.object({
           commandOrPath: z.string()
         })
       )
-      .optional()
+      .optional(),
+    dismissedSuggestionPaths: z.array(z.string()).optional()
   })
 });
 
@@ -165,6 +179,7 @@ export class LaunchdeckDatabase {
         root_path TEXT,
         executable_path TEXT,
         url TEXT,
+        git_remote TEXT,
         launch_target TEXT NOT NULL DEFAULT 'local',
         play_commands TEXT NOT NULL DEFAULT '[]',
         secondary_actions TEXT NOT NULL DEFAULT '[]',
@@ -242,6 +257,11 @@ export class LaunchdeckDatabase {
         value TEXT NOT NULL
       );
 
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        id TEXT PRIMARY KEY,
+        applied_at TEXT NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS agent_sync_events (
         id TEXT PRIMARY KEY,
         project_id TEXT,
@@ -277,7 +297,11 @@ export class LaunchdeckDatabase {
       { name: 'locked_fields', ddl: "locked_fields TEXT NOT NULL DEFAULT '[]'" },
       { name: 'manifest_hash', ddl: 'manifest_hash TEXT' },
       { name: 'last_agent_sync_at', ddl: 'last_agent_sync_at TEXT' },
-      { name: 'last_viewed_at', ddl: 'last_viewed_at TEXT' }
+      { name: 'last_viewed_at', ddl: 'last_viewed_at TEXT' },
+      { name: 'git_remote', ddl: 'git_remote TEXT' },
+      { name: 'normalized_root_path', ddl: 'normalized_root_path TEXT' },
+      { name: 'normalized_url', ddl: 'normalized_url TEXT' },
+      { name: 'normalized_git_remote', ddl: 'normalized_git_remote TEXT' }
     ]);
 
     ensureColumns('prompt_entries', [
@@ -287,6 +311,180 @@ export class LaunchdeckDatabase {
       { name: 'source_file_path', ddl: 'source_file_path TEXT' },
       { name: 'dispatched_at', ddl: 'dispatched_at TEXT' }
     ]);
+
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_projects_normalized_root_path ON projects(normalized_root_path)');
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_projects_normalized_url ON projects(normalized_url)');
+    this.db.run('CREATE INDEX IF NOT EXISTS idx_projects_normalized_git_remote ON projects(normalized_git_remote)');
+    this.populateNormalizedProjectKeys();
+    this.runCanonicalDedupeMigration();
+  }
+
+  private populateNormalizedProjectKeys(): void {
+    for (const row of this.queryAll<{ id: string; root_path: string | null; url: string | null; git_remote: string | null }>(
+      'SELECT id, root_path, url, git_remote FROM projects'
+    )) {
+      const gitRemote = row.git_remote ?? this.readGitRemote(row.root_path);
+      this.db.run(
+        'UPDATE projects SET git_remote = ?, normalized_root_path = ?, normalized_url = ?, normalized_git_remote = ? WHERE id = ?',
+        [gitRemote, canonicalizePath(row.root_path), canonicalizeUrl(row.url), canonicalizeGitRemote(gitRemote), row.id]
+      );
+    }
+  }
+
+  private readGitRemote(rootPath: string | null): string | null {
+    if (!rootPath) return null;
+    try {
+      const marker = path.join(rootPath, '.git');
+      let gitDir = marker;
+      if (fs.statSync(marker).isFile()) {
+        const line = fs.readFileSync(marker, 'utf8').match(/^gitdir:\s*(.+)$/im)?.[1]?.trim();
+        if (!line) return null;
+        gitDir = path.resolve(rootPath, line);
+      }
+      const config = fs.readFileSync(path.join(gitDir, 'config'), 'utf8');
+      const remote = config.match(/\[remote "origin"\][\s\S]*?^\s*url\s*=\s*(.+)$/im)?.[1]?.trim();
+      return remote || null;
+    } catch {
+      return null;
+    }
+  }
+
+  private runCanonicalDedupeMigration(): void {
+    const migrationId = 'v0.2.1_canonical_dedupe';
+    if (this.queryOne('SELECT id FROM schema_migrations WHERE id = ?', [migrationId])) return;
+    if (fs.existsSync(this.dbPath)) {
+      const backupPath = `${this.dbPath}.bak-pre-v021-merge`;
+      if (!fs.existsSync(backupPath)) fs.copyFileSync(this.dbPath, backupPath);
+    }
+    const orphanedArtwork: string[] = [];
+    this.db.run('BEGIN');
+    try {
+      const groups = this.queryAll<{ normalized_root_path: string }>(
+        `SELECT normalized_root_path FROM projects WHERE normalized_root_path IS NOT NULL
+         GROUP BY normalized_root_path HAVING COUNT(*) > 1`
+      );
+      for (const group of groups) {
+        const rows = this.queryAll<Record<string, unknown>>(
+          `SELECT p.*, (SELECT COUNT(*) FROM play_sessions s WHERE s.project_id=p.id) AS session_count,
+            (SELECT COUNT(*) FROM prompt_entries q WHERE q.project_id=p.id) AS prompt_count
+           FROM projects p WHERE normalized_root_path = ?
+           ORDER BY (CASE WHEN locked_fields = '[]' THEN 0 ELSE length(locked_fields) - length(replace(locked_fields, ',', '')) + 1 END) DESC,
+             (session_count + prompt_count) DESC, created_at ASC, id ASC`,
+          [group.normalized_root_path]
+        );
+        if (rows.length < 2) continue;
+        const winnerId = String(rows[0].id);
+        const winner = this.rowToProject(rows[0]);
+        let mergedDescription = winner.description;
+        let mergedUrl = winner.url;
+        let mergedGitRemote = winner.gitRemote;
+        let mergedExecutablePath = winner.executablePath;
+        let mergedLaunchTarget = winner.launchTarget;
+        let mergedStatus = winner.status;
+        let mergedDiscoveredFrom = winner.discoveredFrom;
+        let mergedManifestHash = winner.manifestHash;
+        let mergedLastAgentSyncAt = winner.lastAgentSyncAt;
+        let mergedLastViewedAt = winner.lastViewedAt;
+        let mergedFavorite = winner.favorite;
+        let mergedHidden = winner.hidden;
+        let mergedCover = winner.coverImage;
+        let mergedHero = winner.heroImage;
+        let mergedCommands = [...winner.playCommands];
+        let mergedActions = [...winner.secondaryActions];
+        let mergedAiTools = [...winner.aiTools];
+        let mergedTechStack = [...winner.techStack];
+        let mergedLocks = [...winner.lockedFields];
+        let mergedPlaySeconds = Number(rows[0].total_play_seconds ?? 0);
+        let mergedLaunchCount = Number(rows[0].launch_count ?? 0);
+        let lastPlayed = winner.lastPlayedAt;
+
+        for (const loserRow of rows.slice(1)) {
+          const loser = this.rowToProject(loserRow);
+          if (!mergedDescription && loser.description) mergedDescription = loser.description;
+          else if (mergedDescription && loser.description && mergedDescription !== loser.description) {
+            this.db.run(
+              `INSERT INTO prompt_entries (id, project_id, type, title, content, chat_url, dispatch_status,
+                target_agent, source, source_file_path, dispatched_at, created_at, updated_at)
+               VALUES (?, ?, 'spec', 'Merged Duplicate Backup', ?, NULL, 'draft', NULL, 'agent', NULL, NULL, ?, ?)`,
+              [crypto.randomUUID(), winnerId, loser.description, new Date().toISOString(), new Date().toISOString()]
+            );
+          }
+          if (!mergedUrl) mergedUrl = loser.url;
+          if (!mergedGitRemote) mergedGitRemote = loser.gitRemote;
+          if (!mergedExecutablePath) mergedExecutablePath = loser.executablePath;
+          if (!mergedStatus && loser.status) mergedStatus = loser.status;
+          if (!mergedDiscoveredFrom) mergedDiscoveredFrom = loser.discoveredFrom;
+          if (!mergedManifestHash) mergedManifestHash = loser.manifestHash;
+          if (!mergedLastAgentSyncAt || (loser.lastAgentSyncAt && loser.lastAgentSyncAt > mergedLastAgentSyncAt)) mergedLastAgentSyncAt = loser.lastAgentSyncAt;
+          if (!mergedLastViewedAt || (loser.lastViewedAt && loser.lastViewedAt > mergedLastViewedAt)) mergedLastViewedAt = loser.lastViewedAt;
+          mergedFavorite ||= loser.favorite;
+          mergedHidden ||= loser.hidden;
+          if (!mergedCover) mergedCover = loser.coverImage;
+          if (!mergedHero) mergedHero = loser.heroImage;
+          mergedCommands = this.unionBy(mergedCommands, loser.playCommands, (v) => `${v.command}\0${v.cwd ?? ''}`);
+          mergedActions = this.unionBy(mergedActions, loser.secondaryActions, (v) => `${v.kind}\0${v.target}\0${v.cwd ?? ''}`);
+          mergedAiTools = Array.from(new Set([...mergedAiTools, ...loser.aiTools]));
+          mergedTechStack = Array.from(new Set([...mergedTechStack, ...loser.techStack]));
+          mergedLocks = Array.from(new Set([...mergedLocks, ...loser.lockedFields]));
+          mergedPlaySeconds += loser.totalPlaySeconds;
+          mergedLaunchCount += loser.launchCount;
+          if (loser.lastPlayedAt && (!lastPlayed || loser.lastPlayedAt > lastPlayed)) lastPlayed = loser.lastPlayedAt;
+
+          this.db.run('UPDATE prompt_entries SET project_id = ? WHERE project_id = ?', [winnerId, loser.id]);
+          this.db.run('UPDATE agent_sync_events SET project_id = ? WHERE project_id = ?', [winnerId, loser.id]);
+          this.db.run('UPDATE play_sessions SET project_id = ? WHERE project_id = ?', [winnerId, loser.id]);
+          this.db.run(
+            `INSERT OR IGNORE INTO collection_projects (collection_id, project_id)
+             SELECT collection_id, ? FROM collection_projects WHERE project_id = ?`,
+            [winnerId, loser.id]
+          );
+          this.db.run('DELETE FROM collection_projects WHERE project_id = ?', [loser.id]);
+          for (const asset of [loser.coverImage, loser.heroImage]) {
+            if (asset && asset !== mergedCover && asset !== mergedHero) orphanedArtwork.push(asset);
+          }
+          this.db.run('DELETE FROM projects WHERE id = ?', [loser.id]);
+        }
+        this.db.run(
+          `UPDATE projects SET description = ?, url = ?, normalized_url = ?, git_remote = ?, normalized_git_remote = ?,
+           executable_path = ?, launch_target = ?, status = ?, discovered_from = ?, manifest_hash = ?,
+           last_agent_sync_at = ?, last_viewed_at = ?, favorite = ?, hidden = ?,
+           cover_image = ?, hero_image = ?, play_commands = ?, secondary_actions = ?, ai_tools = ?, tech_stack = ?,
+           locked_fields = ?, total_play_seconds = ?, launch_count = ?, last_played_at = ? WHERE id = ?`,
+          [mergedDescription, mergedUrl, canonicalizeUrl(mergedUrl), mergedGitRemote, canonicalizeGitRemote(mergedGitRemote),
+            mergedExecutablePath, mergedLaunchTarget, mergedStatus, mergedDiscoveredFrom, mergedManifestHash,
+            mergedLastAgentSyncAt, mergedLastViewedAt, mergedFavorite ? 1 : 0, mergedHidden ? 1 : 0,
+            mergedCover, mergedHero, JSON.stringify(mergedCommands), JSON.stringify(mergedActions),
+            JSON.stringify(mergedAiTools), JSON.stringify(mergedTechStack), JSON.stringify(mergedLocks),
+            mergedPlaySeconds, mergedLaunchCount, lastPlayed, winnerId]
+        );
+      }
+      this.db.run('INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)', [migrationId, new Date().toISOString()]);
+      this.db.run('COMMIT');
+      this.scheduleSave();
+      if (orphanedArtwork.length) {
+        this.flushSync();
+        const referenced = new Set(this.queryAll<{ cover_image: string | null; hero_image: string | null }>(
+          'SELECT cover_image, hero_image FROM projects'
+        ).flatMap((r) => [r.cover_image, r.hero_image]).filter((v): v is string => Boolean(v)));
+        const coversDir = path.resolve(path.dirname(this.dbPath), 'covers');
+        for (const file of orphanedArtwork) {
+          if (referenced.has(file)) continue;
+          const assetPath = path.isAbsolute(file) ? path.resolve(file) : path.resolve(coversDir, path.basename(file));
+          const relative = path.relative(coversDir, assetPath);
+          if (relative.startsWith('..') || path.isAbsolute(relative)) continue;
+          try { fs.unlinkSync(assetPath); } catch { /* missing or external asset */ }
+        }
+      }
+    } catch (error) {
+      this.db.run('ROLLBACK');
+      throw error;
+    }
+  }
+
+  private unionBy<T>(left: T[], right: T[], key: (value: T) => string): T[] {
+    const map = new Map<string, T>();
+    for (const value of [...left, ...right]) if (!map.has(key(value))) map.set(key(value), value);
+    return [...map.values()];
   }
 
   private ensureDefaultSettings(): void {
@@ -320,19 +518,21 @@ export class LaunchdeckDatabase {
 
   private mergeSettingsWithDefaults(parsed: Partial<AppSettings>): AppSettings {
     const defaults = createDefaultSettings();
+    const legacyDispatchMode = (parsed as { defaultDispatchMode?: string }).defaultDispatchMode;
     return {
       minimizeToTray: parsed.minimizeToTray ?? defaults.minimizeToTray,
       launchAtLogin: parsed.launchAtLogin ?? defaults.launchAtLogin,
       lowMemoryTrayMode: parsed.lowMemoryTrayMode ?? defaults.lowMemoryTrayMode,
       autoDiscoverAntigravity: parsed.autoDiscoverAntigravity ?? defaults.autoDiscoverAntigravity,
-      defaultDispatchMode: parsed.defaultDispatchMode ?? defaults.defaultDispatchMode,
+      defaultDispatchMode: legacyDispatchMode === 'mcp_queue' ? 'clipboard_focus' : (parsed.defaultDispatchMode ?? defaults.defaultDispatchMode),
       mcpConfig: {
         enabled: parsed.mcpConfig?.enabled ?? defaults.mcpConfig.enabled,
         port: parsed.mcpConfig?.port ?? defaults.mcpConfig.port,
         token: parsed.mcpConfig?.token || defaults.mcpConfig.token
       },
       toolOverrides: parsed.toolOverrides ?? {},
-      customTools: parsed.customTools ?? []
+      customTools: parsed.customTools ?? [],
+      dismissedSuggestionPaths: parsed.dismissedSuggestionPaths ?? []
     };
   }
 
@@ -445,6 +645,7 @@ export class LaunchdeckDatabase {
       rootPath: row.root_path ? String(row.root_path) : null,
       executablePath: row.executable_path ? String(row.executable_path) : null,
       url: row.url ? String(row.url) : null,
+      gitRemote: row.git_remote ? String(row.git_remote) : null,
       launchTarget: (row.launch_target === 'url' || row.kind === 'url' ? 'url' : 'local') as LaunchTarget,
       playCommands: parseJsonArray<PlayCommand>(row.play_commands),
       secondaryActions: parseJsonArray<SecondaryAction>(row.secondary_actions),
@@ -476,7 +677,7 @@ export class LaunchdeckDatabase {
       title: String(row.title),
       content: String(row.content ?? ''),
       chatUrl: row.chat_url ? String(row.chat_url) : null,
-      dispatchStatus: (row.dispatch_status ? String(row.dispatch_status) : 'draft') as PromptDispatchStatus,
+      dispatchStatus: (row.dispatch_status === 'queued' ? 'draft' : (row.dispatch_status ? String(row.dispatch_status) : 'draft')) as PromptDispatchStatus,
       targetAgent: row.target_agent ? String(row.target_agent) : null,
       source: (row.source ? String(row.source) : 'user') as PromptSource,
       sourceFilePath: row.source_file_path ? String(row.source_file_path) : null,
@@ -501,9 +702,39 @@ export class LaunchdeckDatabase {
   }
 
   findProjectByRootPath(rootPath: string): Project | null {
-    const normalized = path.resolve(rootPath).toLowerCase();
-    const all = this.listProjects(true);
-    return all.find((p) => p.rootPath && path.resolve(p.rootPath).toLowerCase() === normalized) ?? null;
+    const normalized = canonicalizePath(rootPath);
+    if (!normalized) return null;
+    const row = this.queryOne('SELECT * FROM projects WHERE normalized_root_path = ? LIMIT 1', [normalized]);
+    return row ? this.rowToProject(row) : null;
+  }
+
+  findMatchingProject(input: ProjectMatchInput): ProjectMatchResult {
+    const byId = input.id ?? input.projectId;
+    if (byId) {
+      const project = this.getProject(byId);
+      if (project) return { status: 'matched', project };
+    }
+    const root = canonicalizePath(input.rootPath);
+    if (root) {
+      const rows = this.queryAll('SELECT * FROM projects WHERE normalized_root_path = ?', [root]);
+      if (rows.length === 1) return { status: 'matched', project: this.rowToProject(rows[0]) };
+      if (rows.length > 1) return { status: 'ambiguous', candidates: rows.map((r) => this.candidateFromRow(r)) };
+    }
+    for (const [column, value] of [
+      ['normalized_git_remote', canonicalizeGitRemote(input.gitRemote)],
+      ['normalized_url', canonicalizeUrl(input.url)]
+    ] as const) {
+      if (!value) continue;
+      const rows = this.queryAll(`SELECT * FROM projects WHERE ${column} = ?`, [value]);
+      if (rows.length === 1) return { status: 'matched', project: this.rowToProject(rows[0]) };
+      if (rows.length > 1) return { status: 'ambiguous', candidates: rows.map((r) => this.candidateFromRow(r)) };
+    }
+    const candidates = this.listProjects(true).slice(0, 8).map((p) => ({ id: p.id, name: p.name, rootPath: p.rootPath }));
+    return { status: 'not_found', candidates };
+  }
+
+  private candidateFromRow(row: Record<string, unknown>): Pick<Project, 'id' | 'name' | 'rootPath'> {
+    return { id: String(row.id), name: String(row.name), rootPath: row.root_path ? String(row.root_path) : null };
   }
 
   createProject(input: CreateProjectInput): Project {
@@ -512,14 +743,16 @@ export class LaunchdeckDatabase {
     const accent = input.accentColor ?? pickDeterministicAccent(input.name);
     const launchTarget: LaunchTarget =
       input.launchTarget ?? (input.kind === 'url' ? 'url' : 'local');
+    const gitRemote = input.gitRemote ?? this.readGitRemote(input.rootPath ?? null);
     this.db.run(
       `INSERT INTO projects (
-        id, name, kind, status, description, root_path, executable_path, url, launch_target,
+        id, name, kind, status, description, root_path, executable_path, url, git_remote,
+        normalized_root_path, normalized_url, normalized_git_remote, launch_target,
         play_commands, secondary_actions, ai_tools, tech_stack, favorite, hidden,
         cover_image, hero_image, accent_color, total_play_seconds, launch_count,
         last_played_at, discovered_from, locked_fields, manifest_hash, last_agent_sync_at,
         last_viewed_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?, NULL, NULL, NULL, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         id,
         input.name.trim(),
@@ -529,6 +762,10 @@ export class LaunchdeckDatabase {
         input.rootPath ?? null,
         input.executablePath ?? null,
         input.url ?? null,
+        gitRemote,
+        canonicalizePath(input.rootPath),
+        canonicalizeUrl(input.url),
+        canonicalizeGitRemote(gitRemote),
         launchTarget,
         JSON.stringify(input.playCommands ?? []),
         JSON.stringify(input.secondaryActions ?? []),
@@ -539,8 +776,14 @@ export class LaunchdeckDatabase {
         input.coverImage ?? null,
         input.heroImage ?? null,
         accent,
+        0,
+        0,
+        null,
         input.discoveredFrom ?? null,
         JSON.stringify(input.lockedFields ?? []),
+        null,
+        null,
+        null,
         now,
         now
       ]
@@ -555,6 +798,11 @@ export class LaunchdeckDatabase {
       throw new Error(`Project not found: ${id}`);
     }
     const now = new Date().toISOString();
+    const gitRemote = input.gitRemote !== undefined
+      ? input.gitRemote
+      : input.rootPath !== undefined
+        ? this.readGitRemote(input.rootPath)
+        : existing.gitRemote;
     this.db.run(
       `UPDATE projects SET
         name = ?,
@@ -564,6 +812,10 @@ export class LaunchdeckDatabase {
         root_path = ?,
         executable_path = ?,
         url = ?,
+        git_remote = ?,
+        normalized_root_path = ?,
+        normalized_url = ?,
+        normalized_git_remote = ?,
         launch_target = ?,
         play_commands = ?,
         secondary_actions = ?,
@@ -589,6 +841,10 @@ export class LaunchdeckDatabase {
         input.rootPath !== undefined ? input.rootPath : existing.rootPath,
         input.executablePath !== undefined ? input.executablePath : existing.executablePath,
         input.url !== undefined ? input.url : existing.url,
+        gitRemote,
+        canonicalizePath(input.rootPath !== undefined ? input.rootPath : existing.rootPath),
+        canonicalizeUrl(input.url !== undefined ? input.url : existing.url),
+        canonicalizeGitRemote(gitRemote),
         input.launchTarget ?? existing.launchTarget,
         JSON.stringify(input.playCommands ?? existing.playCommands),
         JSON.stringify(input.secondaryActions ?? existing.secondaryActions),
@@ -995,14 +1251,19 @@ export class LaunchdeckDatabase {
 
   updateSettings(partial: Partial<AppSettings>): AppSettings {
     const current = this.getSettings();
+    const requestedDispatchMode = (partial as { defaultDispatchMode?: string }).defaultDispatchMode;
     const next: AppSettings = {
       ...current,
       ...partial,
+      defaultDispatchMode: requestedDispatchMode === 'mcp_queue'
+        ? 'clipboard_focus'
+        : (partial.defaultDispatchMode ?? current.defaultDispatchMode),
       mcpConfig: partial.mcpConfig
         ? { ...current.mcpConfig, ...partial.mcpConfig }
         : current.mcpConfig,
       toolOverrides: partial.toolOverrides ?? current.toolOverrides,
-      customTools: partial.customTools ?? current.customTools
+      customTools: partial.customTools ?? current.customTools,
+      dismissedSuggestionPaths: partial.dismissedSuggestionPaths ?? current.dismissedSuggestionPaths
     };
     this.cachedSettings = next;
     if (!this.closed) {
@@ -1059,12 +1320,13 @@ export class LaunchdeckDatabase {
       for (const p of parsed.projects as Project[]) {
         this.db.run(
           `INSERT INTO projects (
-            id, name, kind, status, description, root_path, executable_path, url, launch_target,
+            id, name, kind, status, description, root_path, executable_path, url, git_remote,
+            normalized_root_path, normalized_url, normalized_git_remote, launch_target,
             play_commands, secondary_actions, ai_tools, tech_stack, favorite, hidden,
             cover_image, hero_image, accent_color, total_play_seconds, launch_count,
             last_played_at, discovered_from, locked_fields, manifest_hash, last_agent_sync_at,
             last_viewed_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             p.id,
             p.name,
@@ -1074,6 +1336,10 @@ export class LaunchdeckDatabase {
             p.rootPath ?? null,
             p.executablePath ?? null,
             p.url ?? null,
+            p.gitRemote ?? null,
+            canonicalizePath(p.rootPath),
+            canonicalizeUrl(p.url),
+            canonicalizeGitRemote(p.gitRemote),
             p.launchTarget ?? (p.kind === 'url' ? 'url' : 'local'),
             JSON.stringify(p.playCommands ?? []),
             JSON.stringify(p.secondaryActions ?? []),
@@ -1144,6 +1410,8 @@ export class LaunchdeckDatabase {
           wf.createdAt ?? new Date().toISOString()
         ]);
       }
+
+      this.populateNormalizedProjectKeys();
 
       const mergedSettings = this.mergeSettingsWithDefaults(parsed.settings as Partial<AppSettings>);
       this.db.run(

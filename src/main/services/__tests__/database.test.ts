@@ -3,6 +3,7 @@ import os from 'os';
 import path from 'path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { LaunchdeckDatabase } from '../database';
+import { canonicalizeGitRemote } from '../../utils/canonicalize';
 
 const tempDirs: string[] = [];
 
@@ -20,6 +21,55 @@ afterEach(() => {
 });
 
 describe('LaunchdeckDatabase', () => {
+  it('matches normalized project roots and reports ambiguous remotes without merging distinct checkouts', async () => {
+    const db = await LaunchdeckDatabase.open(makeTempDbPath());
+    const first = db.createProject({ name: 'One', kind: 'code', rootPath: 'C:\\work\\one', gitRemote: 'git@github.com:org/shared.git' });
+    const second = db.createProject({ name: 'Two', kind: 'code', rootPath: 'C:\\work\\two', gitRemote: 'https://github.com/org/shared.git' });
+    expect(db.findMatchingProject({ rootPath: 'c:/WORK/one/' })).toMatchObject({ status: 'matched', project: { id: first.id } });
+    expect(db.findMatchingProject({ gitRemote: 'ssh://git@github.com/org/shared.git' })).toMatchObject({ status: 'ambiguous', candidates: [{ id: first.id }, { id: second.id }] });
+    expect(canonicalizeGitRemote(first.gitRemote)).toBe(canonicalizeGitRemote(second.gitRemote));
+    expect(db.listProjects(true)).toHaveLength(2);
+    db.close();
+  });
+
+  it('merges same-root duplicates with linked rows and keeps a pre-merge recovery copy', async () => {
+    const dbPath = makeTempDbPath();
+    const db = await LaunchdeckDatabase.open(dbPath);
+    const first = db.createProject({ name: 'Original', kind: 'code', rootPath: 'C:\\work\\same', description: 'First description', coverImage: 'first.png' });
+    const winner = db.createProject({ name: 'Richer', kind: 'code', rootPath: 'c:/WORK/same/', description: 'Second description', lockedFields: ['name'], heroImage: 'hero.png' });
+    const col = db.createCollection('Shared', '#10B981');
+    db.setProjectCollections(first.id, [col.id]);
+    db.setProjectCollections(winner.id, [col.id]);
+    const firstSession = db.recordLaunch(first.id);
+    db.addPlaytimeDelta(first.id, firstSession, 25, true);
+    const secondSession = db.recordLaunch(winner.id);
+    db.addPlaytimeDelta(winner.id, secondSession, 40, true);
+    db.createPrompt({ projectId: first.id, type: 'prompt', title: 'Keep me', content: 'Original prompt' });
+    const internals = db as unknown as { db: { run: (sql: string) => void }; runCanonicalDedupeMigration: () => void };
+    internals.db.run("DELETE FROM schema_migrations WHERE id = 'v0.2.1_canonical_dedupe'");
+    internals.runCanonicalDedupeMigration();
+
+    expect(db.listProjects(true)).toHaveLength(1);
+    expect(db.getProject(winner.id)).toMatchObject({ totalPlaySeconds: 65, launchCount: 2, coverImage: 'first.png', heroImage: 'hero.png' });
+    expect(db.listPrompts(winner.id).map((p) => p.title)).toEqual(expect.arrayContaining(['Keep me', 'Merged Duplicate Backup']));
+    expect(db.listCollections()[0].projectIds).toEqual([winner.id]);
+    expect(fs.existsSync(`${dbPath}.bak-pre-v021-merge`)).toBe(true);
+    db.close();
+  });
+
+  it('rolls back the full duplicate merge when a dependent delete fails', async () => {
+    const db = await LaunchdeckDatabase.open(makeTempDbPath());
+    const one = db.createProject({ name: 'One', kind: 'code', rootPath: 'C:\\work\\rollback' });
+    const two = db.createProject({ name: 'Two', kind: 'code', rootPath: 'c:/work/rollback/' });
+    const internals = db as unknown as { db: { run: (sql: string) => void }; runCanonicalDedupeMigration: () => void };
+    internals.db.run("DELETE FROM schema_migrations WHERE id = 'v0.2.1_canonical_dedupe'");
+    internals.db.run(`CREATE TRIGGER fail_duplicate_delete BEFORE DELETE ON projects WHEN OLD.id IN ('${one.id}', '${two.id}') BEGIN SELECT RAISE(ABORT, 'injected failure'); END`);
+    expect(() => internals.runCanonicalDedupeMigration()).toThrow();
+    expect(db.getProject(one.id)).not.toBeNull();
+    expect(db.getProject(two.id)).not.toBeNull();
+    db.close();
+  });
+
   it('persists projects, prompts, collections, playtime, and restores from backup JSON', async () => {
     const dbPath = makeTempDbPath();
     const db = await LaunchdeckDatabase.open(dbPath);

@@ -36,6 +36,7 @@ interface LauncherState {
   projects: Project[];
   collections: Collection[];
   watchedFolders: WatchedFolder[];
+  suggestionCount: number;
   externalTools: ExternalToolConfig[];
   settings: AppSettings;
   mcpStatus: McpServerStatus | null;
@@ -70,6 +71,7 @@ interface LauncherState {
   refreshProjects: () => Promise<void>;
   refreshCollections: () => Promise<void>;
   refreshWatchedFolders: () => Promise<void>;
+  refreshSuggestionCount: () => Promise<void>;
   refreshToolsAndSettings: () => Promise<void>;
   rescanFolders: () => Promise<void>;
 
@@ -115,6 +117,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   projects: [],
   collections: [],
   watchedFolders: [],
+  suggestionCount: 0,
   externalTools: [],
   settings: {
     minimizeToTray: true,
@@ -124,7 +127,8 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
     defaultDispatchMode: 'clipboard_focus',
     mcpConfig: { enabled: true, port: 48215, token: '' },
     toolOverrides: {},
-    customTools: []
+    customTools: [],
+    dismissedSuggestionPaths: []
   },
   mcpStatus: null,
   appVersion: '0.1.0',
@@ -175,6 +179,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         window.launchdeck.getAppVersion(),
         window.launchdeck.getUpdateStatus()
       ]);
+      const suggestions = await window.launchdeck.getProjectSuggestions();
 
       const stateMap: Record<string, RunningProjectState> = {};
       for (const s of states) stateMap[s.projectId] = s;
@@ -183,6 +188,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         projects,
         collections,
         watchedFolders,
+        suggestionCount: suggestions.length,
         externalTools,
         settings,
         mcpStatus,
@@ -223,6 +229,11 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
     set({ watchedFolders });
   },
 
+  refreshSuggestionCount: async () => {
+    const suggestions = await window.launchdeck.getProjectSuggestions();
+    set({ suggestionCount: suggestions.length });
+  },
+
   refreshToolsAndSettings: async () => {
     const [externalTools, settings, mcpStatus] = await Promise.all([
       window.launchdeck.listExternalTools(),
@@ -236,10 +247,11 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
     set({ rescanning: true });
     try {
       const { addedCount } = await window.launchdeck.rescanWatchedFolders();
+      await get().refreshSuggestionCount();
       await get().refreshProjects();
       get().pushToast(
         addedCount > 0
-          ? `Discovered ${addedCount} new ${addedCount === 1 ? 'project' : 'projects'}.`
+          ? `Found ${addedCount} ${addedCount === 1 ? 'project suggestion' : 'project suggestions'}.`
           : 'Library is up to date.',
         addedCount > 0 ? 'success' : 'info'
       );

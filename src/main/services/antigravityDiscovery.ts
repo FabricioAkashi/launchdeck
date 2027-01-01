@@ -157,60 +157,7 @@ export class AntigravityDiscoveryService {
 
   scan(): { discoveredCount: number; paths: string[] } {
     const workspacePaths = discoverAntigravityWorkspacePaths(this.appDataDir);
-    const importedPaths: string[] = [];
-
-    for (const dirPath of workspacePaths) {
-      // Skip already-tracked projects (including hidden projects)
-      if (this.db.findProjectByRootPath(dirPath)) continue;
-      if (!isLikelyProjectFolder(dirPath)) continue;
-
-      const detected = detectProjectInFolder(dirPath);
-      let savedCover: string | null = null;
-      if (detected.detectedCoverPath) {
-        savedCover = this.assets.saveFromFile(detected.detectedCoverPath, 'cover');
-      }
-
-      const aiTools = Array.from(new Set(['Antigravity', ...detected.aiTools]));
-      const created = this.db.createProject({
-        name: detected.name,
-        kind: detected.kind,
-        status: 'wip',
-        description: detected.description,
-        rootPath: detected.rootPath,
-        executablePath: detected.executablePath,
-        playCommands: detected.playCommands,
-        secondaryActions: detected.secondaryActions,
-        aiTools,
-        techStack: detected.techStack,
-        coverImage: savedCover,
-        heroImage: savedCover,
-        accentColor: detected.accentColor,
-        discoveredFrom: 'antigravity'
-      });
-
-      for (const spec of detected.repoSpecFiles) {
-        this.db.createPrompt({
-          projectId: created.id,
-          type: 'spec',
-          title: spec.title,
-          content: spec.content,
-          source: 'repo_file',
-          sourceFilePath: spec.filePath
-        });
-      }
-
-      this.db.recordAgentSyncEvent({
-        projectId: created.id,
-        projectName: created.name,
-        source: 'antigravity_discovery',
-        action: 'workspace_discovered',
-        changedFields: ['*'],
-        skippedLockedFields: []
-      });
-
-      importedPaths.push(dirPath);
-    }
-
-    return { discoveredCount: importedPaths.length, paths: importedPaths };
+    const paths = workspacePaths.filter((dirPath) => !this.db.findProjectByRootPath(dirPath) && isLikelyProjectFolder(dirPath));
+    return { discoveredCount: paths.length, paths };
   }
 }

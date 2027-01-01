@@ -83,14 +83,12 @@ describe('antigravityDiscovery', () => {
 
     const firstScan = service.scan();
     expect(firstScan.discoveredCount).toBe(1);
-    const projects = db.listProjects(true);
-    expect(projects).toHaveLength(1);
-    expect(projects[0].discoveredFrom).toBe('antigravity');
-    expect(projects[0].aiTools).toContain('Antigravity');
+    expect(firstScan.paths[0].toLowerCase()).toBe(realProjectDir.toLowerCase());
+    expect(db.listProjects(true)).toHaveLength(0);
 
-    // Second scan should deduplicate and import 0
+    // Discovery is read-only; a second scan keeps returning the suggestion until added or dismissed.
     const secondScan = service.scan();
-    expect(secondScan.discoveredCount).toBe(0);
+    expect(secondScan.discoveredCount).toBe(1);
 
     db.close();
   });

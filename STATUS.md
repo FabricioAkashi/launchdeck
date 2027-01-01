@@ -28,13 +28,13 @@
   - `launchdeck_upsert_project` (Zod-validated, respects user `lockedFields`)
   - `launchdeck_set_media` (`filePath`, `imageUrl`, `base64Png`, or `captureFromUrl` with Live Preview capture reuse, traversal/extension guard, 10MB/MIME limit, and orphan PNG cleanup)
   - `launchdeck_log_session` (appends `Agent Log` entries)
-  - `launchdeck_get_pending_prompts` (fetches user-queued prompts)
+  - `launchdeck_get_pending_prompts` (deprecated compatibility stub; returns no prompts)
   - `launchdeck_control_project` (`start` / `stop` / `status`)
 - **Sync Activity & Unread Indicators**: Tracks the latest 50 automated sync events (`agent_sync_events` in Settings → Recent Sync Activity) and displays a subtle Amber Copper unread dot on projects updated by agents since last viewed (`lastAgentSyncAt > lastViewedAt`).
 - **Antigravity Integration**:
-  - Workspace auto-discovery from Antigravity's `storage.json` and `workspaceStorage/*/workspace.json` + AI tool marker detection (`.gemini`, `.agents`, `.cursor`, `.claude`, `.windsurfrules`).
+  - Antigravity workspaces from `storage.json` and `workspaceStorage/*/workspace.json`, plus watched-folder project candidates, appear in Add Project suggestions and require an explicit add action.
   - `.launchdeck.json` manifest watcher with SHA-256 skip-unchanged hashing and `lockedFields` protection.
-  - 4-mode **Send to Agent** prompt dispatch (`Copy & Focus Antigravity`, `Queue for MCP Pickup`, `Open Terminal (agy)`, `Run Headless (agy -p)`).
+  - **Send to Agent** prompt dispatch (`Copy & Focus Antigravity`, `Open Terminal (agy)`, `Run Headless (agy -p)`) plus local drafts.
   - Connected in global Antigravity `mcp_config.json` and global rule `launchdeck.md`.
 - **Scheduled Background Automation (`Launchdeck Daily Sync`)**:
   - Enabled and running (`SIDECAR_STATUS_RUNNING`) on `CRON_TZ=America/Sao_Paulo 0 9 * * *` (daily at 9:00 AM, `flash_lite`).
