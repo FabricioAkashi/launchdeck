@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpCircle,
   Gauge,
@@ -28,9 +28,12 @@ export const TopBar: React.FC = () => {
     agentAvailable,
     agentUsage,
     refreshAgentUsage,
-    liveAgentStates
+    liveAgentStates,
+    refreshLiveAgentStates
   } = useLauncherStore();
   const refreshedTurns = useRef<Record<string, number>>({});
+  const usagePanelRef = useRef<HTMLDivElement>(null);
+  const [usagePanelOpen, setUsagePanelOpen] = useState(false);
 
   useEffect(() => {
     if (!agentAvailable) return;
@@ -54,6 +57,14 @@ export const TopBar: React.FC = () => {
     }
     if (shouldRefresh) void refreshAgentUsage();
   }, [agentAvailable, liveAgentStates, refreshAgentUsage]);
+
+  useEffect(() => {
+    const dismiss = (event: MouseEvent) => {
+      if (!usagePanelRef.current?.contains(event.target as Node)) setUsagePanelOpen(false);
+    };
+    document.addEventListener('mousedown', dismiss);
+    return () => document.removeEventListener('mousedown', dismiss);
+  }, []);
 
   const runningCount = Object.keys(runningStates).length;
   const activeProject = useMemo(
@@ -158,7 +169,60 @@ export const TopBar: React.FC = () => {
         {agentAvailable && agentUsage?.supported && agentUsage.buckets.length > 0 && (() => {
           const remaining = Math.round(Math.min(...agentUsage.buckets.map((bucket) => bucket.remainingPercent)));
           const tone = remaining < 10 ? 'text-[#E05252]' : remaining < 25 ? 'text-[#E5A93B]' : 'text-[#9297A3]';
-          return <button type="button" onClick={() => void refreshAgentUsage()} title="Refresh Antigravity quota" className={`h-7 px-2 rounded-full bg-[#19191D] text-[10px] font-mono inline-flex items-center gap-1.5 hover:bg-[#25252C] ${tone}`}><Gauge className="w-3 h-3" aria-hidden="true" />{remaining}%</button>;
+          const sessions = Object.values(liveAgentStates).filter((state) => state.sessionActive);
+          return (
+            <div className="relative" ref={usagePanelRef}>
+              <button
+                type="button"
+                aria-expanded={usagePanelOpen}
+                aria-label={`Antigravity quota: ${remaining}% remaining; ${sessions.length} live sessions`}
+                onClick={() => {
+                  const opening = !usagePanelOpen;
+                  setUsagePanelOpen(opening);
+                  if (opening) {
+                    void refreshAgentUsage();
+                    void refreshLiveAgentStates();
+                  }
+                }}
+                title={`${remaining}% remaining`}
+                className={`h-7 px-2 rounded-full bg-[#19191D] text-[10px] font-mono inline-flex items-center gap-1.5 hover:bg-[#25252C] ${tone}`}
+              >
+                <Gauge className="w-3 h-3" aria-hidden="true" />{remaining}% left<span className="text-[#646975]">·</span>{sessions.length} {sessions.length === 1 ? 'session' : 'sessions'}
+              </button>
+              {usagePanelOpen && (
+                <div className="absolute right-0 top-full mt-2 w-[min(340px,calc(100vw-24px))] rounded-[12px] bg-[#202026] border border-white/[0.08] shadow-2xl p-3 z-50 text-left">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-[#EAECEF]">Antigravity usage</h3>
+                    <button type="button" onClick={() => void refreshAgentUsage()} className="text-[10px] text-[#9297A3] hover:text-white">Refresh</button>
+                  </div>
+                  <div className="mt-2 space-y-1.5">
+                    {agentUsage.buckets.map((bucket) => (
+                      <div key={`${bucket.group}-${bucket.resetAt ?? ''}`} className="flex items-center justify-between gap-3 text-[11px]">
+                        <span className="text-[#9297A3]">{bucket.group}</span>
+                        <span className={`shrink-0 font-mono ${bucket.remainingPercent < 10 ? 'text-[#E05252]' : bucket.remainingPercent < 25 ? 'text-[#E5A93B]' : 'text-[#EAECEF]'}`}>{bucket.remainingPercent.toFixed(bucket.remainingPercent % 1 ? 1 : 0)}% left</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="mt-3 pt-2 border-t border-white/[0.06]">
+                    <div className="text-[11px] font-medium text-[#EAECEF]">Live sessions ({sessions.length})</div>
+                    {sessions.length === 0 ? (
+                      <p className="mt-1 text-[11px] text-[#646975]">No warm or running sessions.</p>
+                    ) : (
+                      <div className="mt-1.5 space-y-1">
+                        {sessions.map((session) => {
+                          const project = projects.find((candidate) => candidate.id === session.projectId);
+                          return <button key={session.projectId} type="button" onClick={() => { selectProject(session.projectId); setUsagePanelOpen(false); }} className="w-full rounded-[8px] px-2 py-1.5 flex items-center justify-between gap-2 text-left hover:bg-[#292930]">
+                            <span className="min-w-0"><span className="block truncate text-[11px] text-[#EAECEF]">{project?.name ?? session.projectId}</span><span className="block truncate text-[10px] text-[#9297A3]">{session.model || 'Default model'} · Turn {session.turnCount}/{session.maxTurns}</span></span>
+                            <span className={`shrink-0 text-[10px] ${session.status === 'streaming' || session.status === 'starting' ? 'text-[#3FB984]' : 'text-[#9297A3]'}`}>{session.status === 'streaming' || session.status === 'starting' ? 'Running' : session.status === 'error' ? 'Error' : 'Idle'}</span>
+                          </button>;
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          );
         })()}
         {updateStatus.state === 'downloading' && (
           <span

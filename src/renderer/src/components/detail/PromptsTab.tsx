@@ -21,11 +21,6 @@ const ENTRY_TYPES: PromptEntryType[] = ['prompt', 'spec', 'chat_link', 'idea'];
 
 const DISPATCH_OPTIONS: Array<{ mode: AgentDispatchMode; label: string; desc: string }> = [
   {
-    mode: 'clipboard_focus',
-    label: 'Copy & Focus Antigravity',
-    desc: 'Copies Markdown prompt and opens project in Antigravity'
-  },
-  {
     mode: 'cli_terminal',
     label: 'Open Terminal (agy)',
     desc: 'Launches Windows Terminal with interactive agy session'
@@ -36,14 +31,14 @@ const DISPATCH_OPTIONS: Array<{ mode: AgentDispatchMode; label: string; desc: st
     desc: 'Executes non-interactively and streams output to Logs'
   },
   {
-    mode: 'live_stream',
+    mode: 'live',
     label: 'Live Agent Session',
     desc: 'Streams a persistent Antigravity CLI session into Launchdeck'
   }
 ];
 
 function renderDispatchBadge(entry: PromptEntry) {
-  if (entry.dispatchStatus === 'draft') {
+  if (entry.source !== 'agent' && entry.dispatchStatus === 'draft') {
     return <span className="px-2 py-0.5 rounded-full text-[10px] font-medium bg-[#2E261A] text-[#E5A93B]">Draft</span>;
   }
   if (entry.dispatchStatus === 'sent') {
@@ -136,6 +131,10 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
     () => (typeFilter === 'all' ? entries : entries.filter((e) => e.type === typeFilter)),
     [entries, typeFilter]
   );
+  const draftEntries = useMemo(
+    () => entries.filter((entry) => entry.source === 'user' && entry.dispatchStatus === 'draft'),
+    [entries]
+  );
 
   const selectedEntry = useMemo(
     () => entries.find((e) => e.id === selectedId) ?? null,
@@ -209,7 +208,7 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
   };
 
   const handleCopyAllDrafts = async () => {
-    const drafts = entries.filter((entry) => entry.dispatchStatus === 'draft');
+    const drafts = draftEntries;
     if (drafts.length === 0) return;
     await navigator.clipboard.writeText(drafts.map((entry) => `# ${entry.title}\n\n${entry.content}`).join('\n\n---\n\n'));
     pushToast(`Copied ${drafts.length} draft${drafts.length === 1 ? '' : 's'}.`, 'success');
@@ -296,9 +295,9 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
         </div>
 
         <div className="flex items-center gap-1.5">
-          {confirmBatchQuota && <span className="text-[10px] text-[#E5A93B]">Quota at {batchRemaining}% — Send anyway?</span>}
-          {agentAvailable && entries.filter((entry) => entry.dispatchStatus === 'draft').length > 0 && <button type="button" disabled={dispatching} onClick={() => void handleRunDrafts(confirmBatchQuota)} className="h-8 px-2.5 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-xs text-[#111113] font-semibold disabled:opacity-50">{dispatching ? 'Running…' : confirmBatchQuota ? 'Send anyway' : `Run Drafts (${entries.filter((entry) => entry.dispatchStatus === 'draft').length})`}</button>}
-          {entries.some((entry) => entry.dispatchStatus === 'draft') && <button type="button" onClick={() => void handleCopyAllDrafts()} className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"><Copy className="w-3.5 h-3.5" aria-hidden="true" />Copy All Drafts</button>}
+          {confirmBatchQuota && <span className="text-[10px] text-[#E5A93B]">Only {batchRemaining}% quota remaining — Send anyway?</span>}
+          {agentAvailable && draftEntries.length > 0 && <button type="button" disabled={dispatching} onClick={() => void handleRunDrafts(confirmBatchQuota)} className="h-8 px-2.5 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-xs text-[#111113] font-semibold disabled:opacity-50">{dispatching ? 'Running…' : confirmBatchQuota ? 'Send anyway' : `Run Drafts (${draftEntries.length})`}</button>}
+          {draftEntries.length > 0 && <button type="button" onClick={() => void handleCopyAllDrafts()} className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF] flex items-center gap-1.5"><Copy className="w-3.5 h-3.5" aria-hidden="true" />Copy All Drafts</button>}
           <button type="button" onClick={startNew} className="h-8 px-3 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 transition-colors"><Plus className="w-3.5 h-3.5" aria-hidden="true" />New Entry</button>
         </div>
       </div>
@@ -466,10 +465,11 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="relative inline-flex" ref={menuRef}>
+                  {selectedEntry.source !== 'agent' && <div className="relative inline-flex" ref={menuRef}>
                     <button
                       type="button"
-                      disabled={dispatching}
+                      disabled={dispatching || (settings.defaultDispatchMode === 'live' && !agentAvailable)}
+                      title={settings.defaultDispatchMode === 'live' && !agentAvailable ? 'Live agent CLI unavailable. Choose Terminal or Headless from the mode menu.' : undefined}
                       onClick={() => void handleDispatch(selectedEntry, settings.defaultDispatchMode)}
                       className="h-8 px-3 rounded-l-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-60"
                     >
@@ -489,7 +489,7 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
 
                     {dispatchMenuOpen && (
                       <div className="ld-enter-popover absolute right-0 top-full mt-1.5 w-72 rounded-[12px] bg-[#25252C] border border-white/[0.06] shadow-2xl py-1 z-30">
-                        {DISPATCH_OPTIONS.filter((opt) => opt.mode !== 'live_stream' || agentAvailable).map((opt) => (
+                        {DISPATCH_OPTIONS.filter((opt) => opt.mode !== 'live' || agentAvailable).map((opt) => (
                           <button
                             key={opt.mode}
                             type="button"
@@ -507,7 +507,7 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                         ))}
                       </div>
                     )}
-                  </div>
+                  </div>}
 
                   <button
                     type="button"
@@ -522,7 +522,7 @@ export const PromptsTab: React.FC<{ project: Project }> = ({ project }) => {
                     Copy
                   </button>
 
-                  <button type="button" onClick={() => void toggleDone(selectedEntry)} className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF]">{selectedEntry.dispatchStatus === 'done' ? 'Reopen Draft' : 'Mark Done'}</button>
+                  {selectedEntry.source !== 'agent' && <button type="button" onClick={() => void toggleDone(selectedEntry)} className="h-8 px-2.5 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#EAECEF]">{selectedEntry.dispatchStatus === 'done' ? 'Reopen Draft' : 'Mark Done'}</button>}
 
                   <button
                     type="button"

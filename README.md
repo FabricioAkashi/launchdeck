@@ -46,7 +46,7 @@ Grab the latest Windows installer or portable build from **[GitHub Releases](htt
   - `launchdeck_control_project` (`start` / `stop` / `status`)
 - **`.launchdeck.json` Manifest Sync**: Optional per-repo manifest watched with SHA-256 change detection and per-field user locks (`lockedFields`).
 - **Sync Visibility**: Amber Copper unread indicators when an agent updates a project since you last viewed it, plus a 50-entry **Recent Sync Activity** log in Settings.
-- **Prompt Dispatch**: Send through Copy & Focus Antigravity, Open Terminal (`agy`), Run Headless (`agy -p`), or a persistent live `agy` session with streamed output, or save a local draft for later. Run saved drafts together in one live turn.
+- **Prompt Dispatch**: Send through Open Terminal (`agy`), Run Headless (`agy -p`), or a persistent live `agy` session with streamed output, or save a local draft for later. Run saved user drafts together in one live turn.
 - **Quota & Session Controls**: Optional quota visibility, model and effort selection, turn limits, idle worker cleanup, and explicit session stop/reset controls.
 - **What's New**: Release history with cached notes and a first-run summary after app updates.
 
@@ -135,7 +135,7 @@ Generates `resources/icon.png` (256×256), `resources/tray-icon.png` (32×32), a
 Tagging a commit with `v*` triggers `.github/workflows/release.yml` on `windows-latest`:
 
 ```bash
-git tag -a v0.3.0 -m "Launchdeck v0.3.0"
+git tag -a v0.3.1 -m "Launchdeck v0.3.1"
 git push origin main --follow-tags
 ```
 

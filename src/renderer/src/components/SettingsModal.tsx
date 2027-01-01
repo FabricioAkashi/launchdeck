@@ -425,16 +425,13 @@ export const SettingsModal: React.FC = () => {
                 onChange={(e) => void handleDefaultDispatchChange(e.target.value as AgentDispatchMode)}
                 className="h-8 px-2.5 rounded-[9px] bg-[#25252C] text-xs text-[#EAECEF]"
               >
-                <option value="clipboard_focus" className="bg-[#19191D]">
-                  Copy & Focus Antigravity
-                </option>
                 <option value="cli_terminal" className="bg-[#19191D]">
                   Open Terminal (agy)
                 </option>
                 <option value="cli_headless" className="bg-[#19191D]">
                   Run Headless (agy -p)
                 </option>
-                <option value="live_stream" className="bg-[#19191D]" disabled={!agentAvailable}>
+                <option value="live" className="bg-[#19191D]" disabled={!agentAvailable}>
                   Live Agent Session{agentAvailable ? '' : ' (agy unavailable)'}
                 </option>
               </select>

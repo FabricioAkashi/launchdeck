@@ -7,7 +7,6 @@ import type {
   PromptEntry
 } from '../../shared/types';
 import type { LaunchdeckDatabase } from './database';
-import { listExternalTools, openTargetInTool } from './externalTools';
 import type { ProcessManager } from './processManager';
 import type { LiveAgentSessionService } from './liveAgentSession';
 import type { AgentEffortLevel, LiveAgentState } from '../../shared/types';
@@ -44,7 +43,6 @@ export function buildCliHeadlessCommand(cliName: 'agy' | 'claude', promptText: s
 export interface AgentBridgeDependencies {
   db: LaunchdeckDatabase;
   processManager: ProcessManager;
-  writeClipboard: (text: string) => void;
   notifyProjectsChanged: () => void;
   liveAgentSession?: LiveAgentSessionService;
 }
@@ -73,37 +71,7 @@ export class AgentBridgeService {
     const cliName: 'agy' | 'claude' =
       targetAgent.toLowerCase().includes('claude') ? 'claude' : 'agy';
 
-    if (mode === 'clipboard_focus') {
-      this.deps.writeClipboard(payload);
-      let focused = false;
-      if (project.rootPath) {
-        const settings = this.deps.db.getSettings();
-        const tools = listExternalTools(settings);
-        const preferred =
-          tools.find((t) => t.id === targetAgent && t.detected) ??
-          tools.find((t) => t.id === 'antigravity' && t.detected) ??
-          tools.find((t) => t.id === 'vscode' && t.detected);
-        if (preferred) {
-          try {
-            openTargetInTool(preferred.id, project.rootPath, settings);
-            focused = true;
-          } catch {
-            // Clipboard still succeeded
-          }
-        }
-      }
-      const updated = this.deps.db.markPromptStatus(prompt.id, 'sent', targetAgent);
-      return {
-        prompt: updated,
-        mode,
-        clipboardCopied: true,
-        message: focused
-          ? `Copied prompt and focused ${targetAgent} on ${project.name}. Press Ctrl+V to send.`
-          : 'Copied formatted prompt to clipboard. Paste it into your agent chat.'
-      };
-    }
-
-    if (mode === 'live_stream') {
+    if (mode === 'live') {
       if (!this.deps.liveAgentSession) throw new Error('Live agent sessions are unavailable.');
       await this.deps.liveAgentSession.send(projectId, payload, liveOptions);
       const updated = this.deps.db.markPromptStatus(prompt.id, 'sent', 'agy');
@@ -153,7 +121,7 @@ export class AgentBridgeService {
     if (!this.deps.liveAgentSession) throw new Error('Live agent sessions are unavailable.');
     const project = this.deps.db.getProject(projectId);
     if (!project) throw new Error(`Project not found: ${projectId}`);
-    const drafts = this.deps.db.listPrompts(projectId).filter((prompt) => prompt.dispatchStatus === 'draft');
+    const drafts = this.deps.db.listPrompts(projectId).filter((prompt) => prompt.source === 'user' && prompt.dispatchStatus === 'draft');
     if (!drafts.length) throw new Error('There are no prompt drafts to run.');
     const prompt = [
       `Run these ${drafts.length} saved prompt draft(s) for ${project.name}. Handle each item in order and summarize the result.`,

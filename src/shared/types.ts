@@ -8,7 +8,7 @@ export type PromptEntryType = 'prompt' | 'spec' | 'chat_link' | 'idea';
 
 export type PromptDispatchStatus = 'draft' | 'sent' | 'done';
 
-export type AgentDispatchMode = 'cli_terminal' | 'cli_headless' | 'clipboard_focus' | 'live_stream';
+export type AgentDispatchMode = 'cli_terminal' | 'cli_headless' | 'live';
 
 export type AgentEffortLevel = 'low' | 'medium' | 'high';
 export type AgyApprovalMode = 'accept-edits' | 'auto';
@@ -50,6 +50,7 @@ export interface LiveTokenUsage {
 
 export interface LiveAgentState {
   projectId: string;
+  sessionActive: boolean;
   status: 'idle' | 'starting' | 'streaming' | 'error';
   conversationId: string | null;
   model: string;
@@ -297,7 +298,6 @@ export interface DispatchPromptResult {
   prompt: PromptEntry;
   mode: AgentDispatchMode;
   message: string;
-  clipboardCopied?: boolean;
 }
 
 export type UpdateStatus =

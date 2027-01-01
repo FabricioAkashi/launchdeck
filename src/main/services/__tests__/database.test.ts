@@ -175,6 +175,34 @@ describe('LaunchdeckDatabase', () => {
     db.close();
   });
 
+  it('normalizes legacy dispatch modes and keeps agent logs out of user drafts', async () => {
+    const dbPath = makeTempDbPath();
+    const db = await LaunchdeckDatabase.open(dbPath);
+    const project = db.createProject({ name: 'Migration test', kind: 'code', rootPath: 'C:\\work\\migration' });
+    const log = db.createPrompt({ projectId: project.id, type: 'spec', title: 'Live Agent Log', content: 'Answer', source: 'agent', dispatchStatus: 'draft' });
+    expect(log.dispatchStatus).toBe('done');
+
+    const internals = db as unknown as { db: { run: (sql: string, params?: unknown[]) => void }; runLiveAgentLogMigration: () => void };
+    internals.db.run("UPDATE prompt_entries SET dispatch_status = 'draft' WHERE source = 'agent'");
+    const settings = db.getSettings();
+    internals.db.run("UPDATE app_settings SET value = ? WHERE key = 'settings'", [JSON.stringify({ ...settings, defaultDispatchMode: 'clipboard_focus' })]);
+    internals.db.run("DELETE FROM schema_migrations WHERE id = 'v0.3.1_live_agent_log_and_dispatch'");
+    internals.runLiveAgentLogMigration();
+    db.close();
+
+    const reopened = await LaunchdeckDatabase.open(dbPath);
+    expect(reopened.getSettings().defaultDispatchMode).toBe('live');
+    expect(reopened.getPrompt(log.id)?.dispatchStatus).toBe('done');
+    expect(reopened.updateSettings({ defaultDispatchMode: 'mcp_queue' } as never).defaultDispatchMode).toBe('live');
+    expect(reopened.updateSettings({ defaultDispatchMode: 'clipboard_focus' } as never).defaultDispatchMode).toBe('live');
+
+    const backup = reopened.exportBackup();
+    (backup.settings as unknown as { defaultDispatchMode: string }).defaultDispatchMode = 'mcp_queue';
+    reopened.importBackup(backup);
+    expect(reopened.getSettings().defaultDispatchMode).toBe('live');
+    reopened.close();
+  });
+
   it('preserves lockedFields during agent metadata and media merges', async () => {
     const db = await LaunchdeckDatabase.open(makeTempDbPath());
     const project = db.createProject({

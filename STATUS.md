@@ -2,7 +2,7 @@
 
 - **Repository**: https://github.com/FabricioAkashi/launchdeck
 - **Local Path**: `C:\dev\launchdeck`
-- **Latest Published Release**: `v0.3.0` (2027-01-01)
+- **Latest Published Release**: `v0.3.1` (2027-01-01)
 - **Runtime Data Path**: `%APPDATA%\Launchdeck\` (`launchdeck.db` + `covers/`)
 - **Stack**: Electron 35, React 19, TypeScript, Vite (`electron-vite`), Tailwind CSS v4, Zustand, `sql.js` (WASM SQLite), `@modelcontextprotocol/sdk`, `electron-updater`, Vitest
 
@@ -34,7 +34,7 @@
 - **Antigravity Integration**:
   - Antigravity workspaces from `storage.json` and `workspaceStorage/*/workspace.json`, plus watched-folder project candidates, appear in Add Project suggestions and require an explicit add action.
   - `.launchdeck.json` manifest watcher with SHA-256 skip-unchanged hashing and `lockedFields` protection.
-  - **Send to Agent** prompt dispatch (`Copy & Focus Antigravity`, `Open Terminal (agy)`, `Run Headless (agy -p)`) plus local drafts.
+  - **Send to Agent** prompt dispatch (`Open Terminal (agy)`, `Run Headless (agy -p)`, `Live`) plus local user drafts.
   - Connected in global Antigravity `mcp_config.json` and global rule `launchdeck.md`.
 - **Scheduled Background Automation (`Launchdeck Daily Sync`)**:
   - Enabled and running (`SIDECAR_STATUS_RUNNING`) on `CRON_TZ=America/Sao_Paulo 0 9 * * *` (daily at 9:00 AM, `flash_lite`).
@@ -69,6 +69,13 @@
 - **What's New**: Added cached GitHub release history with a first-run summary modal and sidebar access.
 - **MCP Cleanup**: Removed the deprecated pending-prompts tool.
 - **Validation**: 59 tests pass across 15 files; typecheck and production build pass.
+
+### `v0.3.1` (2027-01-01)
+- **Live Session Controls**: Added a persistent session bar with Stop and End Session actions, graceful worker shutdown, and awaited session cleanup on app quit.
+- **Agent Responses & Drafts**: Streamed assistant text into Live Output and saved Agent Logs; excluded agent entries from draft actions and normalized legacy dispatch modes to Live.
+- **Usage Details**: Added clickable quota details with usage buckets and active session information; clarified remaining quota polarity.
+- **What's New**: Improved release descriptions and routed release links to the external browser so the modal remains available.
+- **Validation**: Typecheck, tests, and production build pass.
 
 ### `v0.2.0` (2026-12-31)
 - **Matte Studio UI Refresh & Custom Icon**: Redesigned interface in Warm Obsidian + Amber Copper with floating 3-pane cards, right-hand `ProjectInspector` rail, docked Agent Prompt bar, fluid `--ease-out-expo` sliding pills & animations, and a new multi-resolution Warm Obsidian + Amber Copper app/tray icon (`scripts/generate-icons.mjs`).

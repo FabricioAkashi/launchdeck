@@ -102,6 +102,7 @@ interface LauncherState {
   closeWhatsNew: () => Promise<void>;
   setLiveAgentState: (state: LiveAgentState) => void;
   appendLiveAgentDelta: (projectId: string, delta: string) => void;
+  refreshLiveAgentStates: () => Promise<void>;
   refreshAgentAvailability: () => Promise<void>;
   refreshAgentModels: () => Promise<void>;
   refreshAgentUsage: () => Promise<void>;
@@ -143,7 +144,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
     launchAtLogin: false,
     lowMemoryTrayMode: false,
     autoDiscoverAntigravity: true,
-    defaultDispatchMode: 'live_stream',
+    defaultDispatchMode: 'live',
     mcpConfig: { enabled: true, port: 48215, token: '' },
     toolOverrides: {},
     customTools: [],
@@ -291,7 +292,14 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
     set((s) => ({ settings: { ...s.settings, lastSeenReleaseVersion: version ? `v${version}` : s.settings.lastSeenReleaseVersion } }));
   },
 
-  setLiveAgentState: (state) => set((s) => ({ liveAgentStates: { ...s.liveAgentStates, [state.projectId]: state } })),
+  setLiveAgentState: (state) => set((s) => {
+    if (!state.sessionActive) {
+      const next = { ...s.liveAgentStates };
+      delete next[state.projectId];
+      return { liveAgentStates: next };
+    }
+    return { liveAgentStates: { ...s.liveAgentStates, [state.projectId]: state } };
+  }),
   appendLiveAgentDelta: (projectId, delta) => set((s) => {
     const current = s.liveAgentStates[projectId];
     if (!current) return s;
@@ -303,6 +311,10 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   },
   refreshAgentModels: async () => set({ agentModels: await window.launchdeck.getAgentModels() }),
   refreshAgentUsage: async () => set({ agentUsage: await window.launchdeck.getAgentUsage() }),
+  refreshLiveAgentStates: async () => {
+    const states = await window.launchdeck.getLiveAgentStates();
+    set({ liveAgentStates: Object.fromEntries(states.filter((state) => state.sessionActive).map((state) => [state.projectId, state])) });
+  },
   refreshReleaseHistory: async (refresh = false) => set({ releaseHistory: await window.launchdeck.getReleaseHistory(refresh) }),
 
   rescanFolders: async () => {

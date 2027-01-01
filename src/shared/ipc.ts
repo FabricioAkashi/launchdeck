@@ -128,8 +128,10 @@ export interface LaunchdeckAPI {
   getAgentAvailability: () => Promise<{ available: boolean; resolvedPath: string | null }>;
   sendLiveAgentPrompt: (input: { projectId: string; prompt: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) => Promise<LiveAgentState>;
   stopLiveAgent: (projectId: string) => Promise<void>;
+  endLiveAgentSession: (projectId: string) => Promise<void>;
   resetLiveAgent: (projectId: string) => Promise<void>;
   getLiveAgentState: (projectId: string) => Promise<LiveAgentState | null>;
+  getLiveAgentStates: () => Promise<LiveAgentState[]>;
   getAgentModels: () => Promise<AgyModelOption[]>;
   getAgentUsage: () => Promise<AgyUsageSummary>;
   runPromptDraftsBatch: (input: { projectId: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) => Promise<{ sentCount: number; state: LiveAgentState }>;

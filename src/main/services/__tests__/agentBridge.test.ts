@@ -37,7 +37,7 @@ describe('AgentBridgeService', () => {
     expect(buildCliHeadlessCommand('claude', 'Run check')).toBe('claude -p "Run check"');
   });
 
-  it('transitions prompt dispatchStatus draft -> sent through clipboard_focus', async () => {
+  it('dispatches saved prompts through the live session bridge', async () => {
     const dir = makeTempDir();
     const db = await LaunchdeckDatabase.open(path.join(dir, 'test.db'));
     const pm = new ProcessManager(db, {
@@ -47,14 +47,12 @@ describe('AgentBridgeService', () => {
       onProjectsChanged: () => {}
     });
 
-    let clipboardValue = '';
+    const liveCalls: string[] = [];
     const bridge = new AgentBridgeService({
       db,
       processManager: pm,
-      writeClipboard: (t) => {
-        clipboardValue = t;
-      },
-      notifyProjectsChanged: () => {}
+      notifyProjectsChanged: () => {},
+      liveAgentSession: { send: async (_projectId: string, text: string) => { liveCalls.push(text); return { projectId: 'p', sessionActive: true, status: 'idle', conversationId: null, model: '', effort: 'low', turnCount: 1, maxTurns: 8, streamBuffer: '', lastError: null }; } } as never
     });
 
     const project = db.createProject({
@@ -70,12 +68,10 @@ describe('AgentBridgeService', () => {
     });
     expect(prompt.dispatchStatus).toBe('draft');
 
-    // Clipboard focus marks sent and copies formatted Markdown
-    const clipRes = await bridge.dispatchPrompt(project.id, prompt.id, 'clipboard_focus', 'antigravity');
-    expect(clipRes.prompt.dispatchStatus).toBe('sent');
-    expect(clipRes.clipboardCopied).toBe(true);
-    expect(clipboardValue).toContain('# Refactor auth');
-    expect(clipboardValue).toContain('Migrate to session cookies.');
+    const liveResult = await bridge.dispatchPrompt(project.id, prompt.id, 'live', 'antigravity');
+    expect(liveResult.prompt.dispatchStatus).toBe('sent');
+    expect(liveCalls[0]).toContain('# Refactor auth');
+    expect(liveCalls[0]).toContain('Migrate to session cookies.');
     expect(db.listPendingPrompts(project.id)).toHaveLength(0);
 
     await pm.stopAll();

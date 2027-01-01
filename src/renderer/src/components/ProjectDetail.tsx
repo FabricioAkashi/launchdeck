@@ -11,12 +11,12 @@ import {
   Monitor,
   Radio,
   RotateCw,
-  RotateCcw,
   Send,
   Square,
   Smartphone,
   Star,
-  Terminal
+  Terminal,
+  X
 } from 'lucide-react';
 import type { AgentDispatchMode, PreviewBounds, Project } from '@shared/types';
 import { useLauncherStore } from '../store/useLauncherStore';
@@ -72,7 +72,8 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
 
   const running = runningStates[project.id];
   const liveState = liveAgentStates[project.id];
-  const showLiveOutput = liveDrawerExpanded || liveState?.status === 'starting' || liveState?.status === 'streaming';
+  const showLiveOutput = liveDrawerExpanded;
+  const liveTurnRunning = liveState?.status === 'starting' || liveState?.status === 'streaming';
   const lowestQuota = agentUsage?.supported && agentUsage.buckets.length
     ? Math.min(...agentUsage.buckets.map((bucket) => bucket.remainingPercent))
     : 100;
@@ -84,9 +85,7 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
   const installedTools = externalTools.filter((t) => t.detected && t.commandOrPath);
 
   useEffect(() => {
-    if (settings.defaultDispatchMode === 'live_stream' && agentAvailable) setDispatchMode('live_stream');
-    else if (settings.defaultDispatchMode === 'live_stream' && !agentAvailable) setDispatchMode('clipboard_focus');
-    else setDispatchMode(settings.defaultDispatchMode);
+    setDispatchMode(settings.defaultDispatchMode);
   }, [settings.defaultDispatchMode, agentAvailable]);
 
   useEffect(() => {
@@ -703,19 +702,27 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
           onSubmit={handleQuickPromptSubmit}
           className="shrink-0 p-3 pt-2.5 border-t border-white/[0.055] bg-[#19191D]"
         >
-          {dispatchMode === 'live_stream' && agentAvailable && (liveState || liveDrawerExpanded) && (
+          {liveState?.sessionActive && (
             <section className="mb-2 rounded-[10px] bg-[#111113] border border-white/[0.055] overflow-hidden">
-              <div className="h-8 px-2.5 flex items-center justify-between text-[11px] text-[#9297A3]">
-                <button type="button" onClick={() => setLiveDrawerExpanded((open) => !open)} className="font-medium text-[#EAECEF]">Live Output · {liveState?.status ?? 'idle'}</button>
-                <div className="flex items-center gap-2">
-                  <span className="font-mono">Turn {liveState?.turnCount ?? 0}/{liveState?.maxTurns ?? settings.liveAgent.maxTurns}</span>
-                  {liveState?.lastTurnUsage && <span className="font-mono">+{liveState.lastTurnUsage.inputTokens.toLocaleString()} in · {liveState.lastTurnUsage.outputTokens.toLocaleString()} out</span>}
-                  {liveState?.conversationId && <button type="button" title="Copy session ID" onClick={() => void navigator.clipboard.writeText(liveState.conversationId!)}><Copy className="w-3 h-3" aria-hidden="true" /></button>}
-              {(liveState?.status === 'starting' || liveState?.status === 'streaming') && <button type="button" title="Stop agent" onClick={() => void window.launchdeck.stopLiveAgent(project.id)}><Square className="w-3 h-3" aria-hidden="true" /></button>}
-                  <button type="button" title="Reset session" onClick={() => void window.launchdeck.resetLiveAgent(project.id)}><RotateCcw className="w-3 h-3" aria-hidden="true" /></button>
+              <div className="min-h-9 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${liveTurnRunning ? 'bg-[#3FB984] animate-pulse' : 'bg-[#646975]'}`} aria-hidden="true" />
+                  <span className="shrink-0 font-medium text-[#EAECEF]">Live Session · {liveTurnRunning ? 'Running' : liveState.status === 'error' ? 'Error' : 'Idle'}</span>
+                  <span className="truncate text-[#9297A3]" title={liveState.model || 'Default model'}>{agentModels.find((model) => model.id === liveState.model)?.label ?? liveState.model ?? 'Default model'}</span>
+                  <span className="hidden sm:inline text-[#646975] font-mono">Turn {liveState.turnCount}/{liveState.maxTurns}</span>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 text-[#9297A3]">
+                  {liveState.lastTurnUsage && <span className="hidden md:inline font-mono">+{liveState.lastTurnUsage.inputTokens.toLocaleString()} in · {liveState.lastTurnUsage.outputTokens.toLocaleString()} out</span>}
+                  {liveState.conversationId && <button type="button" title="Copy session ID" onClick={() => void navigator.clipboard.writeText(liveState.conversationId!)}><Copy className="w-3 h-3" aria-hidden="true" /></button>}
+                  <button type="button" aria-expanded={showLiveOutput} onClick={() => setLiveDrawerExpanded((open) => !open)} className="text-[#C2C6CE] hover:text-white">{showLiveOutput ? 'Hide output' : 'Show output'}</button>
+                  {liveTurnRunning ? (
+                    <button type="button" title="Stop active turn" onClick={() => void window.launchdeck.stopLiveAgent(project.id)} className="inline-flex items-center gap-1 text-[#E05252] hover:text-[#F07878]"><Square className="w-3 h-3" aria-hidden="true" />Stop</button>
+                  ) : (
+                    <button type="button" title="End warm live session" onClick={() => void window.launchdeck.endLiveAgentSession(project.id)} className="inline-flex items-center gap-1 text-[#C2C6CE] hover:text-white"><X className="w-3 h-3" aria-hidden="true" />End Session</button>
+                  )}
                 </div>
               </div>
-              {showLiveOutput && <pre className="max-h-[180px] overflow-y-auto px-2.5 pb-2.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-[#C2C6CE]">{liveState?.streamBuffer || liveState?.lastError || 'Send a prompt to start a live session.'}</pre>}
+              {showLiveOutput && <pre className="max-h-[180px] overflow-y-auto border-t border-white/[0.055] px-2.5 py-2 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-[#C2C6CE]">{liveState.streamBuffer || liveState.lastError || 'Waiting for the next prompt.'}</pre>}
             </section>
           )}
           <div className="rounded-[12px] bg-[#25252C] p-1.5 pl-3 flex items-end gap-2">
@@ -743,13 +750,12 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
               aria-label="Prompt dispatch mode"
               className="h-8 px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3] hover:text-[#EAECEF] shrink-0"
             >
-              <option value="clipboard_focus">Antigravity</option>
               <option value="cli_terminal">Terminal</option>
               <option value="cli_headless">Headless</option>
-              {agentAvailable && <option value="live_stream">Live session</option>}
+              <option value="live">Live{agentAvailable ? '' : ' (agy unavailable)'}</option>
             </select>
 
-            {dispatchMode === 'live_stream' && agentAvailable && <>
+            {dispatchMode === 'live' && agentAvailable && <>
               <select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} aria-label="Agent model" className="h-8 max-w-[120px] px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3]">
                 <option value="">Default model</option>{agentModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
               </select>
@@ -774,8 +780,8 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
               Save Draft
             </button>
           </div>
-          {!agentAvailable && settings.defaultDispatchMode === 'live_stream' && <p className="mt-1.5 text-[10px] text-[#646975]">Live sessions need the Antigravity CLI. Set its path in Settings or use Copy & Focus.</p>}
-          {quotaNeedsConfirm && agentUsage?.supported && <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#E5A93B]"><span>Quota at {Math.round(lowestQuota)}% — Send anyway?</span><button type="button" onClick={() => void submitQuickPrompt(false, true)} className="underline underline-offset-2">Send anyway</button></div>}
+          {!agentAvailable && dispatchMode === 'live' && <p className="mt-1.5 text-[10px] text-[#646975]">Live sessions need the Antigravity CLI. Set its path in Settings or choose Terminal / Headless.</p>}
+          {quotaNeedsConfirm && agentUsage?.supported && <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#E5A93B]"><span>Only {Math.round(lowestQuota)}% quota remaining — Send anyway?</span><button type="button" onClick={() => void submitQuickPrompt(false, true)} className="underline underline-offset-2">Send anyway</button></div>}
         </form>
       </div>
 

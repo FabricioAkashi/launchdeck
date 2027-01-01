@@ -413,8 +413,10 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   ipcMain.handle('agent:liveSend', (_e, input: { projectId: string; prompt: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) =>
     liveAgentSession.send(input.projectId, input.prompt, input));
   ipcMain.handle('agent:liveStop', (_e, projectId: string) => liveAgentSession.stop(projectId));
+  ipcMain.handle('agent:liveEnd', (_e, projectId: string) => liveAgentSession.end(projectId));
   ipcMain.handle('agent:liveReset', (_e, projectId: string) => liveAgentSession.reset(projectId));
   ipcMain.handle('agent:getLiveState', (_e, projectId: string) => liveAgentSession.getState(projectId));
+  ipcMain.handle('agent:getLiveStates', () => liveAgentSession.getActiveStates());
   ipcMain.handle('agent:getModels', () => liveAgentSession.getModels());
   ipcMain.handle('agent:getUsage', () => liveAgentSession.getUsage());
   ipcMain.handle('agent:runDraftsBatch', (_e, input: { projectId: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) =>

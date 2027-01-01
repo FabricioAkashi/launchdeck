@@ -28,6 +28,7 @@ interface ActiveSession {
   settings: AppSettings['liveAgent'];
   pending: { resolve: (state: LiveAgentState) => void; reject: (error: Error) => void } | null;
   pendingText: string;
+  turnStreamPrefix: string;
   deltaBuffer: string;
   deltaTimer: NodeJS.Timeout | null;
   idleTimer: NodeJS.Timeout | null;
@@ -173,6 +174,10 @@ export class LiveAgentSessionService {
     return this.sessions.get(projectId)?.state ?? null;
   }
 
+  getActiveStates(): LiveAgentState[] {
+    return [...this.sessions.values()].map((session) => ({ ...session.state })).filter((state) => state.sessionActive);
+  }
+
   async getModels(): Promise<AgyModelOption[]> {
     if (this.modelCache && this.modelCache.expiresAt > Date.now()) return this.modelCache.models;
     const binary = (await this.getAvailability()).resolvedPath;
@@ -225,6 +230,7 @@ export class LiveAgentSessionService {
     const serialized = JSON.stringify({ event: 'user', message: { content } });
     session.state = { ...session.state, status: 'streaming', lastError: null };
     session.pendingText = '';
+    session.turnStreamPrefix = session.state.streamBuffer;
     this.publish(session);
     return new Promise<LiveAgentState>((resolve, reject) => {
       session!.pending = { resolve, reject };
@@ -242,9 +248,38 @@ export class LiveAgentSessionService {
     this.clearTimers(session);
     session.pending?.reject(new Error('Live agent session stopped.'));
     session.pending = null;
-    session.state = { ...session.state, status: 'idle' };
+    session.state = { ...session.state, status: 'idle', sessionActive: false };
     this.publish(session);
     await this.terminate(session.child);
+  }
+
+  async end(projectId: string): Promise<void> {
+    const session = this.sessions.get(projectId);
+    if (!session) return;
+    if (session.pending) {
+      await this.stop(projectId);
+      return;
+    }
+    this.sessions.delete(projectId);
+    session.stopped = true;
+    this.clearTimers(session);
+    session.state = { ...session.state, status: 'idle', sessionActive: false };
+    this.publish(session);
+    if (session.child.exitCode !== null) return;
+    await new Promise<void>((resolve) => {
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(fallback);
+        resolve();
+      };
+      const fallback = setTimeout(() => {
+        void this.terminate(session.child).finally(finish);
+      }, 3000);
+      session.child.once('close', finish);
+      session.child.stdin.end();
+    });
   }
 
   async reset(projectId: string): Promise<void> {
@@ -252,7 +287,7 @@ export class LiveAgentSessionService {
     const project = this.deps.db.getProject(projectId);
     if (!project) return;
     const settings = this.deps.db.getSettings();
-    this.deps.onState(this.initialState(projectId, settings.liveAgent.defaultModel, settings.liveAgent.defaultEffort, settings.liveAgent.maxTurns));
+    this.deps.onState(this.initialState(projectId, settings.liveAgent.defaultModel, settings.liveAgent.defaultEffort, settings.liveAgent.maxTurns, null, false));
   }
 
   async stopAll(): Promise<void> {
@@ -274,6 +309,7 @@ export class LiveAgentSessionService {
       state: this.initialState(project.id, model, effort, appSettings.liveAgent.maxTurns, conversationId),
       pending: null,
       pendingText: '',
+      turnStreamPrefix: '',
       deltaBuffer: '',
       deltaTimer: null,
       idleTimer: null,
@@ -301,6 +337,8 @@ export class LiveAgentSessionService {
       } else {
         this.clearTimers(session);
         this.sessions.delete(project.id);
+        session.state = { ...session.state, status: 'idle', sessionActive: false };
+        this.publish(session);
       }
     });
     return session;
@@ -321,7 +359,7 @@ export class LiveAgentSessionService {
     if (event.event === 'step_update') {
       const step = event.step_update as Record<string, unknown> | undefined;
       if (typeof step?.conversation_id === 'string') session.state.conversationId = step.conversation_id;
-      if (typeof step?.text_delta === 'string' && step.text_delta) {
+      if (step?.step_type === 'agent_response' && typeof step.text_delta === 'string' && step.text_delta) {
         session.pendingText += step.text_delta;
         session.state.streamBuffer = `${session.state.streamBuffer}${step.text_delta}`.slice(-MAX_OUTPUT_CHARS);
         this.queueDelta(session, step.text_delta);
@@ -336,6 +374,15 @@ export class LiveAgentSessionService {
       const message = typeof result.error === 'string' ? result.error : `Agent turn ended with ${String(result.status ?? 'an error')}.`;
       this.failSession(session, new Error(message));
       return;
+    }
+    const finalText = typeof result.response === 'string'
+      ? result.response
+      : typeof result.text === 'string'
+        ? result.text
+        : '';
+    if (finalText && finalText !== session.pendingText) {
+      session.pendingText = finalText;
+      session.state.streamBuffer = `${session.turnStreamPrefix}${finalText}`.slice(-MAX_OUTPUT_CHARS);
     }
     const usage = result.usage as Record<string, unknown> | undefined;
     const cumulative = this.readUsage(usage);
@@ -358,7 +405,7 @@ export class LiveAgentSessionService {
       projectId: session.project.id,
       type: 'spec',
       title: 'Live Agent Log',
-      content: session.pendingText.trim().slice(0, 3000) || 'Live agent turn completed.',
+      content: session.pendingText.trim() ? session.pendingText : 'Live agent turn completed.',
       source: 'agent'
     });
     session.pendingText = '';
@@ -423,8 +470,8 @@ export class LiveAgentSessionService {
     this.deps.onState({ ...session.state });
   }
 
-  private initialState(projectId: string, model: string, effort: AgentEffortLevel, maxTurns: number, conversationId: string | null = null): LiveAgentState {
-    return { projectId, status: 'idle', conversationId, model, effort, turnCount: 0, maxTurns, streamBuffer: '', lastError: null };
+  private initialState(projectId: string, model: string, effort: AgentEffortLevel, maxTurns: number, conversationId: string | null = null, sessionActive = true): LiveAgentState {
+    return { projectId, sessionActive, status: 'idle', conversationId, model, effort, turnCount: 0, maxTurns, streamBuffer: '', lastError: null };
   }
 
   private readUsage(raw?: Record<string, unknown>): LiveTokenUsage | null {

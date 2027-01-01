@@ -22,6 +22,7 @@ class FakeChild extends EventEmitter {
   constructor() {
     super();
     this.stdin.on('data', (chunk: Buffer) => { this.input += chunk.toString(); });
+    this.stdin.on('finish', () => setImmediate(() => this.emit('close', 0, null)));
   }
   kill = vi.fn(() => {
     this.killed = true;
@@ -118,6 +119,24 @@ describe('LiveAgentSessionService', () => {
     expect(secondState.lastTurnUsage).toEqual({ inputTokens: 45, outputTokens: 8 });
     expect(secondState.sessionUsage).toEqual({ inputTokens: 145, outputTokens: 28 });
     expect(children).toHaveLength(1);
+  });
+
+  it('uses final result.response when deltas are missing, saves full agent output as done, and gracefully ends a warm worker', async () => {
+    const { project, db, service, children, states } = await setup();
+    const turn = service.send(project.id, 'Explain the change');
+    await waitForSpawn(children, 1);
+    children[0].stdout.write(`${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'conv-final', response: '# Complete answer\n\nFull Markdown body.', usage: { input_tokens: 4, output_tokens: 9 } } })}\n`);
+    const completed = await turn;
+
+    expect(completed.streamBuffer).toBe('# Complete answer\n\nFull Markdown body.');
+    expect(completed.sessionActive).toBe(true);
+    expect(db.listPrompts(project.id)).toMatchObject([{ title: 'Live Agent Log', content: '# Complete answer\n\nFull Markdown body.', source: 'agent', dispatchStatus: 'done' }]);
+    expect(service.getActiveStates()).toHaveLength(1);
+
+    await service.end(project.id);
+    expect(children[0].stdin.writableEnded).toBe(true);
+    expect(service.getActiveStates()).toHaveLength(0);
+    expect(states.at(-1)).toMatchObject({ projectId: project.id, sessionActive: false });
   });
 
   it('recycles the process when model or effort changes and uses the verified conversation flag', async () => {

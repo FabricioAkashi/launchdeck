@@ -76,7 +76,7 @@ function createDefaultSettings(): AppSettings {
     launchAtLogin: false,
     lowMemoryTrayMode: false,
     autoDiscoverAntigravity: true,
-    defaultDispatchMode: 'live_stream',
+    defaultDispatchMode: 'live',
     mcpConfig: {
       enabled: true,
       port: 48215,
@@ -112,7 +112,7 @@ const backupSchema = z.object({
     launchAtLogin: z.boolean().optional(),
     lowMemoryTrayMode: z.boolean().optional(),
     autoDiscoverAntigravity: z.boolean().optional(),
-    defaultDispatchMode: z.enum(['cli_terminal', 'cli_headless', 'clipboard_focus', 'live_stream', 'mcp_queue']).optional(),
+    defaultDispatchMode: z.enum(['cli_terminal', 'cli_headless', 'live', 'clipboard_focus', 'live_stream', 'mcp_queue']).optional(),
     mcpConfig: z
       .object({
         enabled: z.boolean(),
@@ -344,6 +344,34 @@ export class LaunchdeckDatabase {
     this.db.run('CREATE INDEX IF NOT EXISTS idx_projects_normalized_git_remote ON projects(normalized_git_remote)');
     this.populateNormalizedProjectKeys();
     this.runCanonicalDedupeMigration();
+    this.runLiveAgentLogMigration();
+  }
+
+  private runLiveAgentLogMigration(): void {
+    const migrationId = 'v0.3.1_live_agent_log_and_dispatch';
+    if (this.queryOne('SELECT id FROM schema_migrations WHERE id = ?', [migrationId])) return;
+    this.db.run('BEGIN');
+    try {
+      this.db.run("UPDATE prompt_entries SET dispatch_status = 'done' WHERE source = 'agent' AND dispatch_status = 'draft'");
+      const row = this.queryOne<{ value: string }>("SELECT value FROM app_settings WHERE key = 'settings'");
+      if (row?.value) {
+        try {
+          const parsed = JSON.parse(row.value) as Record<string, unknown>;
+          if (parsed.defaultDispatchMode === 'clipboard_focus' || parsed.defaultDispatchMode === 'mcp_queue' || parsed.defaultDispatchMode === 'live_stream') {
+            parsed.defaultDispatchMode = 'live';
+            this.db.run("UPDATE app_settings SET value = ? WHERE key = 'settings'", [JSON.stringify(parsed)]);
+          }
+        } catch {
+          // The normal settings loader replaces malformed settings with defaults.
+        }
+      }
+      this.db.run('INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)', [migrationId, new Date().toISOString()]);
+      this.db.run('COMMIT');
+    } catch (error) {
+      this.db.run('ROLLBACK');
+      throw error;
+    }
+    this.scheduleSave();
   }
 
   private populateNormalizedProjectKeys(): void {
@@ -554,7 +582,9 @@ export class LaunchdeckDatabase {
       launchAtLogin: parsed.launchAtLogin ?? defaults.launchAtLogin,
       lowMemoryTrayMode: parsed.lowMemoryTrayMode ?? defaults.lowMemoryTrayMode,
       autoDiscoverAntigravity: parsed.autoDiscoverAntigravity ?? defaults.autoDiscoverAntigravity,
-      defaultDispatchMode: legacyDispatchMode === 'mcp_queue' ? 'clipboard_focus' : (parsed.defaultDispatchMode ?? defaults.defaultDispatchMode),
+      defaultDispatchMode: legacyDispatchMode === 'clipboard_focus' || legacyDispatchMode === 'mcp_queue' || legacyDispatchMode === 'live_stream'
+        ? 'live'
+        : (parsed.defaultDispatchMode ?? defaults.defaultDispatchMode),
       mcpConfig: {
         enabled: parsed.mcpConfig?.enabled ?? defaults.mcpConfig.enabled,
         port: parsed.mcpConfig?.port ?? defaults.mcpConfig.port,
@@ -1119,8 +1149,8 @@ export class LaunchdeckDatabase {
   createPrompt(input: CreatePromptInput): PromptEntry {
     const id = crypto.randomUUID();
     const now = new Date().toISOString();
-    const status: PromptDispatchStatus = input.dispatchStatus ?? 'draft';
     const source: PromptSource = input.source ?? 'user';
+    const status: PromptDispatchStatus = source === 'agent' ? 'done' : (input.dispatchStatus ?? 'draft');
     this.db.run(
       `INSERT INTO prompt_entries (
         id, project_id, type, title, content, chat_url,
@@ -1297,8 +1327,8 @@ export class LaunchdeckDatabase {
     const next: AppSettings = {
       ...current,
       ...partial,
-      defaultDispatchMode: requestedDispatchMode === 'mcp_queue'
-        ? 'clipboard_focus'
+      defaultDispatchMode: requestedDispatchMode === 'clipboard_focus' || requestedDispatchMode === 'mcp_queue' || requestedDispatchMode === 'live_stream'
+        ? 'live'
         : (partial.defaultDispatchMode ?? current.defaultDispatchMode),
       mcpConfig: partial.mcpConfig
         ? { ...current.mcpConfig, ...partial.mcpConfig }
@@ -1421,7 +1451,7 @@ export class LaunchdeckDatabase {
             entry.title,
             entry.content ?? '',
             entry.chatUrl ?? null,
-            entry.dispatchStatus ?? 'draft',
+            entry.source === 'agent' ? 'done' : (entry.dispatchStatus ?? 'draft'),
             entry.targetAgent ?? null,
             entry.source ?? 'user',
             entry.sourceFilePath ?? null,

@@ -1,6 +1,6 @@
 import fs from 'fs';
 import path from 'path';
-import { app, BrowserWindow, clipboard, Menu, shell } from 'electron';
+import { app, BrowserWindow, Menu, shell } from 'electron';
 import { registerIpcHandlers } from './ipcHandlers';
 import { AgentBridgeService } from './services/agentBridge';
 import { LiveAgentSessionService } from './services/liveAgentSession';
@@ -261,7 +261,6 @@ app.whenReady().then(async () => {
   const agentBridge = new AgentBridgeService({
     db,
     processManager,
-    writeClipboard: (text) => clipboard.writeText(text),
     notifyProjectsChanged: refreshTrayAndNotifyProjects,
     liveAgentSession
   });

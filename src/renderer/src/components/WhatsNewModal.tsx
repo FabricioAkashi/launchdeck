@@ -62,7 +62,26 @@ export const WhatsNewModal: React.FC = () => {
                   <h3 className="text-xl font-semibold tracking-tight text-[#EAECEF]">{selected.name}</h3>
                   {selected.publishedAt && <p className="text-[11px] text-[#646975] mt-1">{new Date(selected.publishedAt).toLocaleDateString()}</p>}
                   <div className="mt-5 text-[13px] leading-6 text-[#C2C6CE] [&_h1]:text-lg [&_h1]:font-semibold [&_h1]:text-[#EAECEF] [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-[#EAECEF] [&_h3]:font-semibold [&_h3]:text-[#EAECEF] [&_a]:text-[#EA8949] [&_a]:underline [&_code]:font-mono [&_code]:text-[#EAA46D] [&_pre]:p-3 [&_pre]:rounded-lg [&_pre]:bg-[#111113] [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]}>{selected.body || 'No release notes were provided.'}</ReactMarkdown>
+                    <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
+                      components={{
+                        a: ({ href, children }) => (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noreferrer"
+                            onClick={(event) => {
+                              event.preventDefault();
+                              if (href && /^https?:\/\//i.test(href)) void window.launchdeck.openUrl(href);
+                            }}
+                          >
+                            {children}
+                          </a>
+                        )
+                      }}
+                    >
+                      {selected.body || 'No release notes were provided.'}
+                    </ReactMarkdown>
                   </div>
                 </>
               ) : <p className="text-sm text-[#9297A3]">Release notes are unavailable while offline.</p>}
