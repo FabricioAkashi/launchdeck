@@ -725,7 +725,7 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
               {showLiveOutput && <pre className="max-h-[180px] overflow-y-auto border-t border-white/[0.055] px-2.5 py-2 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-[#C2C6CE]">{liveState.streamBuffer || liveState.lastError || 'Waiting for the next prompt.'}</pre>}
             </section>
           )}
-          <div className="rounded-[12px] bg-[#25252C] p-1.5 pl-3 flex items-end gap-2">
+          <div className="rounded-[12px] bg-[#25252C] p-2.5 flex flex-col gap-2">
             <textarea
               ref={promptInputRef}
               rows={isMultilinePrompt ? 4 : 1}
@@ -739,46 +739,48 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
               }}
               placeholder={`Send a prompt to Antigravity for ${project.name}...`}
               aria-label={`Send a prompt to Antigravity for ${project.name}`}
-              className={`flex-1 min-w-0 bg-transparent text-[13px] text-[#EAECEF] placeholder:text-[#646975] outline-none resize-none leading-5 py-1.5 ${
+              className={`w-full min-w-0 bg-transparent text-[13px] text-[#EAECEF] placeholder:text-[#646975] outline-none resize-none leading-5 py-1 ${
                 isMultilinePrompt ? 'font-mono text-xs max-h-36 overflow-y-auto' : 'overflow-hidden'
               }`}
             />
 
-            <select
-              value={dispatchMode}
-              onChange={(e) => setDispatchMode(e.target.value as AgentDispatchMode)}
-              aria-label="Prompt dispatch mode"
-              className="h-8 px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3] hover:text-[#EAECEF] shrink-0"
-            >
-              <option value="cli_terminal">Terminal</option>
-              <option value="cli_headless">Headless</option>
-              <option value="live">Live{agentAvailable ? '' : ' (agy unavailable)'}</option>
-            </select>
-
-            {dispatchMode === 'live' && agentAvailable && <>
-              <select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} aria-label="Agent model" className="h-8 max-w-[120px] px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3]">
-                <option value="">Default model</option>{agentModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={dispatchMode}
+                onChange={(e) => setDispatchMode(e.target.value as AgentDispatchMode)}
+                aria-label="Prompt dispatch mode"
+                className="h-8 px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3] hover:text-[#EAECEF] shrink-0"
+              >
+                <option value="cli_terminal">Terminal</option>
+                <option value="cli_headless">Headless</option>
+                <option value="live">Live{agentAvailable ? '' : ' (agy unavailable)'}</option>
               </select>
-              <select value={selectedEffort} onChange={(e) => setSelectedEffort(e.target.value as typeof selectedEffort)} aria-label="Agent effort" className="h-8 px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3]"><option value="low">Low</option><option value="medium">Med</option><option value="high">High</option></select>
-              <label title="Adds a prompt preference asking the agent not to spawn subagents" className="flex items-center gap-1 text-[10px] text-[#9297A3]"><input type="checkbox" checked={preferSingleAgentHint} onChange={(e) => setPreferSingleAgentHint(e.target.checked)} className="accent-[#E07A38]" />Single agent hint</label>
-            </>}
 
-            <button
-              type="submit"
-              disabled={sendingPrompt || !promptText.trim()}
-              className="ld-press h-8 px-3.5 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-40 shrink-0"
-            >
-              <Send className="w-3.5 h-3.5" aria-hidden="true" />
-              {liveState?.status === 'streaming' ? 'Sending…' : 'Send'}
-            </button>
-            <button
-              type="button"
-              disabled={sendingPrompt || !promptText.trim()}
-              onClick={() => void submitQuickPrompt(true)}
-              className="h-8 px-2.5 rounded-[9px] bg-[#19191D] hover:bg-[#111113] text-[#9297A3] hover:text-[#EAECEF] text-xs disabled:opacity-40 shrink-0"
-            >
-              Save Draft
-            </button>
+              {dispatchMode === 'live' && agentAvailable && <>
+                <select value={selectedModel} onChange={(e) => setSelectedModel(e.target.value)} aria-label="Agent model" className="h-8 max-w-[120px] px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3]">
+                  <option value="">Default model</option>{agentModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}
+                </select>
+                <select value={selectedEffort} onChange={(e) => setSelectedEffort(e.target.value as typeof selectedEffort)} aria-label="Agent effort" className="h-8 px-2 rounded-[8px] bg-[#19191D] text-[11px] text-[#9297A3]"><option value="low">Low</option><option value="medium">Med</option><option value="high">High</option></select>
+                <label title="Adds a prompt preference asking the agent not to spawn subagents" className="flex items-center gap-1 text-[10px] text-[#9297A3]"><input type="checkbox" checked={preferSingleAgentHint} onChange={(e) => setPreferSingleAgentHint(e.target.checked)} className="accent-[#E07A38]" />Single agent hint</label>
+              </>}
+
+              <button
+                type="submit"
+                disabled={sendingPrompt || !promptText.trim()}
+                className="ld-press h-8 px-3.5 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-40 shrink-0"
+              >
+                <Send className="w-3.5 h-3.5" aria-hidden="true" />
+                {liveState?.status === 'streaming' ? 'Sending…' : 'Send'}
+              </button>
+              <button
+                type="button"
+                disabled={sendingPrompt || !promptText.trim()}
+                onClick={() => void submitQuickPrompt(true)}
+                className="h-8 px-2.5 rounded-[9px] bg-[#19191D] hover:bg-[#111113] text-[#9297A3] hover:text-[#EAECEF] text-xs disabled:opacity-40 shrink-0"
+              >
+                Save Draft
+              </button>
+            </div>
           </div>
           {!agentAvailable && dispatchMode === 'live' && <p className="mt-1.5 text-[10px] text-[#646975]">Live sessions need the Antigravity CLI. Set its path in Settings or choose Terminal / Headless.</p>}
           {quotaNeedsConfirm && agentUsage?.supported && <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#E5A93B]"><span>Only {Math.round(lowestQuota)}% quota remaining — Send anyway?</span><button type="button" onClick={() => void submitQuickPrompt(false, true)} className="underline underline-offset-2">Send anyway</button></div>}

@@ -135,7 +135,7 @@ Generates `resources/icon.png` (256×256), `resources/tray-icon.png` (32×32), a
 Tagging a commit with `v*` triggers `.github/workflows/release.yml` on `windows-latest`:
 
 ```bash
-git tag -a v0.3.1 -m "Launchdeck v0.3.1"
+git tag -a v0.3.2 -m "Launchdeck v0.3.2"
 git push origin main --follow-tags
 ```
 

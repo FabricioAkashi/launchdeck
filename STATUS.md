@@ -2,7 +2,7 @@
 
 - **Repository**: https://github.com/FabricioAkashi/launchdeck
 - **Local Path**: `C:\dev\launchdeck`
-- **Latest Published Release**: `v0.3.1` (2027-01-01)
+- **Latest Published Release**: `v0.3.2` (2027-01-01)
 - **Runtime Data Path**: `%APPDATA%\Launchdeck\` (`launchdeck.db` + `covers/`)
 - **Stack**: Electron 35, React 19, TypeScript, Vite (`electron-vite`), Tailwind CSS v4, Zustand, `sql.js` (WASM SQLite), `@modelcontextprotocol/sdk`, `electron-updater`, Vitest
 
@@ -76,6 +76,11 @@
 - **Usage Details**: Added clickable quota details with usage buckets and active session information; clarified remaining quota polarity.
 - **What's New**: Improved release descriptions and routed release links to the external browser so the modal remains available.
 - **Validation**: Typecheck, tests, and production build pass.
+
+### `v0.3.2` (2027-01-01)
+- **Prompt Composer**: Gave the prompt input a full-width row so its placeholder and typed text remain readable beside the dispatch controls.
+- **Live Response Output**: Deliver buffered stream chunks before the final state update, preventing late chunks from duplicating text in the output drawer.
+- **Validation**: Typecheck, focused Live Agent tests, and production build pass.
 
 ### `v0.2.0` (2026-12-31)
 - **Matte Studio UI Refresh & Custom Icon**: Redesigned interface in Warm Obsidian + Amber Copper with floating 3-pane cards, right-hand `ProjectInspector` rail, docked Agent Prompt bar, fluid `--ease-out-expo` sliding pills & animations, and a new multi-resolution Warm Obsidian + Amber Copper app/tray icon (`scripts/generate-icons.mjs`).

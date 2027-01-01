@@ -70,12 +70,13 @@ async function setup(settings?: { maxTurns?: number; idleMinutes?: number }) {
   });
   const states: unknown[] = [];
   const deltas: Array<{ projectId: string; delta: string }> = [];
+  const eventOrder: string[] = [];
   const service = new LiveAgentSessionService({
     db,
-    onState: (state) => states.push(state),
-    onDelta: (projectId, delta) => deltas.push({ projectId, delta })
+    onState: (state) => { states.push(state); eventOrder.push('state'); },
+    onDelta: (projectId, delta) => { deltas.push({ projectId, delta }); eventOrder.push('delta'); }
   });
-  return { db, project, service, children, states, deltas, binary };
+  return { db, project, service, children, states, deltas, eventOrder, binary };
 }
 
 function emitResult(child: FakeChild, response: string, inputTokens: number, outputTokens: number, status = 'SUCCESS') {
@@ -98,7 +99,7 @@ afterEach(() => {
 
 describe('LiveAgentSessionService', () => {
   it('spawns only on send, parses stream-json, and computes per-turn token deltas', async () => {
-    const { project, service, children, deltas } = await setup();
+    const { project, service, children, deltas, eventOrder, states } = await setup();
     expect(service.hasActiveSessions()).toBe(false);
     const first = service.send(project.id, 'Change the button', { model: 'model-a', preferSingleAgentHint: true });
     await waitForSpawn(children, 1);
@@ -109,6 +110,8 @@ describe('LiveAgentSessionService', () => {
     emitResult(child, 'Done', 100, 20);
     const firstState = await first;
     expect(firstState).toMatchObject({ status: 'idle', conversationId: 'conv-1', turnCount: 1, lastTurnUsage: { inputTokens: 100, outputTokens: 20 } });
+    expect(eventOrder.slice(-2)).toEqual(['delta', 'state']);
+    expect(states.at(-1)).toMatchObject({ streamBuffer: 'Done' });
     await new Promise((resolve) => setTimeout(resolve, 60));
     expect(deltas).toEqual([{ projectId: project.id, delta: 'Done' }]);
 

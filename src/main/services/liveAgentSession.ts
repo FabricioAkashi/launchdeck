@@ -398,6 +398,10 @@ export class LiveAgentSessionService {
     session.state.turnCount += 1;
     session.state.status = 'idle';
     session.state.lastError = null;
+    // Deliver any buffered stream chunk before publishing the completed state.
+    // The renderer appends deltas, so sending a delayed chunk after this full
+    // state update would append text that is already present in the response.
+    this.flushDelta(session);
     const pending = session.pending;
     session.pending = null;
     this.clearIdleTimer(session);
@@ -422,11 +426,16 @@ export class LiveAgentSessionService {
     session.deltaBuffer += delta;
     if (session.deltaTimer) return;
     session.deltaTimer = setTimeout(() => {
-      session.deltaTimer = null;
-      const pending = session.deltaBuffer;
-      if (pending && this.sessions.has(session.project.id)) this.deps.onDelta(session.project.id, pending);
-      session.deltaBuffer = '';
+      this.flushDelta(session);
     }, 50);
+  }
+
+  private flushDelta(session: ActiveSession): void {
+    if (session.deltaTimer) clearTimeout(session.deltaTimer);
+    session.deltaTimer = null;
+    const pending = session.deltaBuffer;
+    session.deltaBuffer = '';
+    if (pending && this.sessions.has(session.project.id)) this.deps.onDelta(session.project.id, pending);
   }
 
   private scheduleIdleKill(session: ActiveSession): void {
