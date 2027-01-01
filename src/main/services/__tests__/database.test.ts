@@ -32,6 +32,38 @@ describe('LaunchdeckDatabase', () => {
     db.close();
   });
 
+  it('does not fall through from an explicit id or an unmatched local root to another checkout', async () => {
+    const db = await LaunchdeckDatabase.open(makeTempDbPath());
+    const checkout = db.createProject({ name: 'Checkout', kind: 'code', rootPath: 'C:\\work\\checkout', gitRemote: 'https://github.com/org/shared.git', url: 'https://example.com/shared' });
+    const urlOnly = db.createProject({ name: 'URL card', kind: 'url', url: 'https://example.com/shared' });
+
+    expect(db.findMatchingProject({ projectId: 'missing-id', gitRemote: checkout.gitRemote, url: checkout.url }))
+      .toEqual({ status: 'not_found', candidates: [] });
+    expect(db.findMatchingProject({ rootPath: 'C:\\work\\other-clone', gitRemote: checkout.gitRemote }))
+      .toMatchObject({ status: 'not_found' });
+    expect(db.findMatchingProject({ rootPath: 'C:\\work\\new-folder', url: urlOnly.url }))
+      .toMatchObject({ status: 'matched', project: { id: urlOnly.id } });
+
+    const updated = db.mergeAgentProjectUpdate(checkout.id, { url: 'https://example.com/changed', gitRemote: 'git@github.com:org/changed.git' }).project;
+    expect(updated.url).toBe('https://example.com/changed');
+    expect(updated.gitRemote).toBe('git@github.com:org/changed.git');
+    expect(db.findMatchingProject({ url: 'https://example.com/changed' }))
+      .toMatchObject({ status: 'matched', project: { id: checkout.id } });
+    db.close();
+  });
+
+  it('keeps a merged project visible when only a duplicate was hidden', async () => {
+    const db = await LaunchdeckDatabase.open(makeTempDbPath());
+    const winner = db.createProject({ name: 'Visible winner', kind: 'code', rootPath: 'C:\\work\\visibility', lockedFields: ['name'] });
+    db.createProject({ name: 'Hidden duplicate', kind: 'code', rootPath: 'c:/work/visibility/', hidden: true });
+    const internals = db as unknown as { db: { run: (sql: string) => void }; runCanonicalDedupeMigration: () => void };
+    internals.db.run("DELETE FROM schema_migrations WHERE id = 'v0.2.1_canonical_dedupe'");
+    internals.runCanonicalDedupeMigration();
+
+    expect(db.getProject(winner.id)?.hidden).toBe(false);
+    db.close();
+  });
+
   it('merges same-root duplicates with linked rows and keeps a pre-merge recovery copy', async () => {
     const dbPath = makeTempDbPath();
     const db = await LaunchdeckDatabase.open(dbPath);

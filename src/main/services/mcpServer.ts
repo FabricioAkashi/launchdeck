@@ -333,25 +333,25 @@ export class LaunchdeckMcpServer {
           };
         }
 
-        const patch: Partial<Pick<Project, LockableProjectField>> = {};
+        const patch: Partial<Pick<Project, LockableProjectField | 'gitRemote'>> = {};
         if (manifestFields.name !== undefined) patch.name = manifestFields.name;
         if (manifestFields.description !== undefined) patch.description = manifestFields.description;
         if (manifestFields.status !== undefined) patch.status = manifestFields.status;
         if (manifestFields.url !== undefined) patch.url = manifestFields.url;
         if (manifestFields.accentColor !== undefined) patch.accentColor = manifestFields.accentColor;
+        if (gitRemote !== undefined) patch.gitRemote = gitRemote;
         if (manifestFields.aiTools !== undefined) patch.aiTools = manifestFields.aiTools;
         if (manifestFields.techStack !== undefined) patch.techStack = manifestFields.techStack;
         if (normalizedCommands !== undefined) patch.playCommands = normalizedCommands;
         if (normalizedSecondary !== undefined) patch.secondaryActions = normalizedSecondary;
 
         const result = this.deps.db.mergeAgentProjectUpdate(existing.id, patch);
-        if (gitRemote !== undefined) this.deps.db.updateProject(existing.id, { gitRemote });
         this.deps.db.recordAgentSyncEvent({
           projectId: result.project.id,
           projectName: result.project.name,
           source: 'mcp',
           action: 'upsert_update',
-          changedFields: result.appliedFields,
+          changedFields: [...result.appliedFields, ...(gitRemote !== undefined ? ['gitRemote'] : [])],
           skippedLockedFields: result.skippedLockedFields
         });
         this.deps.notifyProjectsChanged();
