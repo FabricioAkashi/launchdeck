@@ -134,7 +134,7 @@ export function buildMcpClientSnippet(status: McpServerStatus): {
     '- Update existing projects with `launchdeck_upsert_project` using an exact `projectId` or `rootPath`; it does not create projects unless you explicitly pass `allowCreate: true`.',
     '- When a dev server or production URL is running and visually ready, call `launchdeck_set_media` with `captureFromUrl` (or a generated thumbnail) so Launchdeck shows real artwork.',
     '- After completing a milestone, call `launchdeck_log_session` with a concise summary of what changed.',
-    '- Prompts are dispatched directly by the user; `launchdeck_get_pending_prompts` is deprecated and returns no prompts.'
+    '- Prompts are dispatched directly by the user from Launchdeck.'
   ].join('\n');
 
   return { mcpConfigJson, agentRulesMarkdown };
@@ -541,22 +541,7 @@ export class LaunchdeckMcpServer {
       }
     );
 
-    // 5. launchdeck_get_pending_prompts
-    server.tool(
-      'launchdeck_get_pending_prompts',
-      'Deprecated. Prompt queueing was removed in Launchdeck v0.2.1.',
-      {
-        projectId: z.string().optional(),
-        markAsSent: z.boolean().optional(),
-        agentName: z.string().optional()
-      },
-      async (args) => {
-        return { content: [{ type: 'text', text: JSON.stringify({ deprecated: true, prompts: [],
-          message: 'Prompt queueing was removed in v0.2.1; prompts are now dispatched directly from Launchdeck.' }) }] };
-      }
-    );
-
-    // 6. launchdeck_control_project
+    // 5. launchdeck_control_project
     server.tool(
       'launchdeck_control_project',
       'Start, stop, or inspect the running status of a Launchdeck project (including detected localhost URLs and port conflicts).',

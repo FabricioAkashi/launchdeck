@@ -13,7 +13,7 @@ import {
   Upload,
   X
 } from 'lucide-react';
-import type { AgentDispatchMode, AgentSyncEvent, Project } from '@shared/types';
+import type { AgentDispatchMode, AgentSyncEvent, LiveAgentSettings, Project } from '@shared/types';
 import { useLauncherStore } from '../store/useLauncherStore';
 import { formatRelativeDate } from '../utils/format';
 
@@ -31,6 +31,9 @@ export const SettingsModal: React.FC = () => {
     refreshWatchedFolders,
     refreshProjects,
     refreshToolsAndSettings,
+    agentModels,
+    refreshAgentModels,
+    agentAvailable,
     rescanFolders,
     pushToast
   } = useLauncherStore();
@@ -41,12 +44,20 @@ export const SettingsModal: React.FC = () => {
   const [customName, setCustomName] = useState('');
   const [customPath, setCustomPath] = useState('');
   const [mcpPortDraft, setMcpPortDraft] = useState(String(settings.mcpConfig.port));
+  const [agyPathDraft, setAgyPathDraft] = useState(settings.liveAgent.cliPath);
   const [revealToken, setRevealToken] = useState(false);
   const [importingAgy, setImportingAgy] = useState(false);
 
   useEffect(() => {
     setMcpPortDraft(String(settings.mcpConfig.port));
   }, [settings.mcpConfig.port]);
+
+  useEffect(() => setAgyPathDraft(settings.liveAgent.cliPath), [settings.liveAgent.cliPath]);
+
+  useEffect(() => {
+    if (!settingsModalOpen) return;
+    if (agentAvailable) void refreshAgentModels();
+  }, [settingsModalOpen, agentAvailable, refreshAgentModels]);
 
   useEffect(() => {
     if (!settingsModalOpen) return;
@@ -155,6 +166,12 @@ export const SettingsModal: React.FC = () => {
   const handleDefaultDispatchChange = async (mode: AgentDispatchMode) => {
     await window.launchdeck.updateSettings({ defaultDispatchMode: mode });
     await refreshToolsAndSettings();
+  };
+
+  const updateLiveAgent = async (partial: Partial<LiveAgentSettings>) => {
+    await window.launchdeck.updateSettings({ liveAgent: { ...settings.liveAgent, ...partial } });
+    await refreshToolsAndSettings();
+    await useLauncherStore.getState().refreshAgentAvailability();
   };
 
   const handleToggleMcp = async (enabled: boolean) => {
@@ -417,7 +434,38 @@ export const SettingsModal: React.FC = () => {
                 <option value="cli_headless" className="bg-[#19191D]">
                   Run Headless (agy -p)
                 </option>
+                <option value="live_stream" className="bg-[#19191D]" disabled={!agentAvailable}>
+                  Live Agent Session{agentAvailable ? '' : ' (agy unavailable)'}
+                </option>
               </select>
+            </div>
+
+            <div className="rounded-[12px] bg-[#202026] p-3.5 space-y-3">
+              <div>
+                <h4 className="text-xs font-semibold text-[#EAECEF]">Live Agent Session</h4>
+                <p className="text-[11px] text-[#646975] mt-0.5">Runs only when you choose Live Session and send a prompt.</p>
+              </div>
+              <label className="block text-[11px] text-[#9297A3]">agy CLI Path Override
+                <input value={agyPathDraft} onChange={(e) => setAgyPathDraft(e.target.value)} onBlur={() => { if (agyPathDraft !== settings.liveAgent.cliPath) void updateLiveAgent({ cliPath: agyPathDraft }); }} placeholder="Auto-detect (agy.exe)" className="mt-1 w-full h-8 px-2.5 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]" />
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-[11px] text-[#9297A3]">Default Model
+                  <select value={settings.liveAgent.defaultModel} onChange={(e) => void updateLiveAgent({ defaultModel: e.target.value })} className="mt-1 w-full h-8 px-2 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]"><option value="">Choose automatically</option>{agentModels.map((model) => <option key={model.id} value={model.id}>{model.label}</option>)}</select>
+                </label>
+                <label className="text-[11px] text-[#9297A3]">Default Effort
+                  <select value={settings.liveAgent.defaultEffort} onChange={(e) => void updateLiveAgent({ defaultEffort: e.target.value as LiveAgentSettings['defaultEffort'] })} className="mt-1 w-full h-8 px-2 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]"><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select>
+                </label>
+              </div>
+              <label className="block text-[11px] text-[#9297A3]">Approval Mode
+                <select value={settings.liveAgent.approvalMode} onChange={(e) => void updateLiveAgent({ approvalMode: e.target.value as LiveAgentSettings['approvalMode'] })} className="mt-1 w-full h-8 px-2 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]"><option value="accept-edits">Accept workspace edits</option><option value="auto">Auto (sandboxed commands where available)</option></select>
+                <span className="block mt-1 text-[10px] text-[#646975]">Accept edits auto-approves workspace file changes. Commands that still need approval are denied in headless mode because Launchdeck has no CLI approval prompt.</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="text-[11px] text-[#9297A3]">Idle timeout (minutes)<input type="number" min={1} max={120} value={settings.liveAgent.idleMinutes} onChange={(e) => void updateLiveAgent({ idleMinutes: Number(e.target.value) })} className="mt-1 w-full h-8 px-2 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]" /></label>
+                <label className="text-[11px] text-[#9297A3]">Max turns per session<input type="number" min={1} max={100} value={settings.liveAgent.maxTurns} onChange={(e) => void updateLiveAgent({ maxTurns: Number(e.target.value) })} className="mt-1 w-full h-8 px-2 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]" /></label>
+                <label className="text-[11px] text-[#9297A3]">Quota warning threshold (%)<input type="number" min={0} max={100} value={settings.liveAgent.quotaWarnThreshold} onChange={(e) => void updateLiveAgent({ quotaWarnThreshold: Number(e.target.value) })} className="mt-1 w-full h-8 px-2 rounded-[8px] bg-[#111113] text-xs text-[#EAECEF]" /></label>
+              </div>
+              <label className="flex items-start gap-2 text-[11px] text-[#9297A3]"><input type="checkbox" checked={settings.liveAgent.preferSingleAgentHint} onChange={(e) => void updateLiveAgent({ preferSingleAgentHint: e.target.checked })} className="mt-0.5 accent-[#E07A38]" /><span><span className="block text-[#EAECEF]">Prefer single-agent mode (prompt hint)</span>Adds a request not to spawn subagents; it is not a CLI enforcement rule.</span></label>
             </div>
 
             <div className="rounded-[12px] bg-[#202026] p-3.5 space-y-3">

@@ -7,6 +7,7 @@ import { z } from 'zod';
 import {
   type AgentSyncEvent,
   type AppSettings,
+  type AppSettingsUpdate,
   type BackupPayload,
   type Collection,
   type CreateProjectInput,
@@ -75,7 +76,7 @@ function createDefaultSettings(): AppSettings {
     launchAtLogin: false,
     lowMemoryTrayMode: false,
     autoDiscoverAntigravity: true,
-    defaultDispatchMode: 'clipboard_focus',
+    defaultDispatchMode: 'live_stream',
     mcpConfig: {
       enabled: true,
       port: 48215,
@@ -83,7 +84,19 @@ function createDefaultSettings(): AppSettings {
     },
     toolOverrides: {},
     customTools: [],
-    dismissedSuggestionPaths: []
+    dismissedSuggestionPaths: [],
+    liveAgent: {
+      cliPath: '',
+      defaultModel: '',
+      defaultEffort: 'low',
+      preferSingleAgentHint: true,
+      approvalMode: 'accept-edits',
+      idleMinutes: 8,
+      maxTurns: 8,
+      quotaWarnThreshold: 15
+    },
+    lastSeenReleaseVersion: null,
+    cachedReleases: []
   };
 }
 
@@ -99,7 +112,7 @@ const backupSchema = z.object({
     launchAtLogin: z.boolean().optional(),
     lowMemoryTrayMode: z.boolean().optional(),
     autoDiscoverAntigravity: z.boolean().optional(),
-    defaultDispatchMode: z.enum(['cli_terminal', 'cli_headless', 'clipboard_focus', 'mcp_queue']).optional(),
+    defaultDispatchMode: z.enum(['cli_terminal', 'cli_headless', 'clipboard_focus', 'live_stream', 'mcp_queue']).optional(),
     mcpConfig: z
       .object({
         enabled: z.boolean(),
@@ -117,7 +130,21 @@ const backupSchema = z.object({
         })
       )
       .optional(),
-    dismissedSuggestionPaths: z.array(z.string()).optional()
+    dismissedSuggestionPaths: z.array(z.string()).optional(),
+    liveAgent: z.object({
+      cliPath: z.string().optional(),
+      defaultModel: z.string().optional(),
+      defaultEffort: z.enum(['low', 'medium', 'high']).optional(),
+      preferSingleAgentHint: z.boolean().optional(),
+      approvalMode: z.enum(['accept-edits', 'auto']).optional(),
+      idleMinutes: z.number().int().min(1).max(120).optional(),
+      maxTurns: z.number().int().min(1).max(100).optional(),
+      quotaWarnThreshold: z.number().min(0).max(100).optional()
+    }).optional(),
+    lastSeenReleaseVersion: z.string().nullable().optional(),
+    cachedReleases: z.array(z.object({
+      version: z.string(), name: z.string(), body: z.string(), publishedAt: z.string(), htmlUrl: z.string()
+    })).max(15).optional()
   })
 });
 
@@ -535,7 +562,10 @@ export class LaunchdeckDatabase {
       },
       toolOverrides: parsed.toolOverrides ?? {},
       customTools: parsed.customTools ?? [],
-      dismissedSuggestionPaths: parsed.dismissedSuggestionPaths ?? []
+      dismissedSuggestionPaths: parsed.dismissedSuggestionPaths ?? [],
+      liveAgent: { ...defaults.liveAgent, ...parsed.liveAgent },
+      lastSeenReleaseVersion: parsed.lastSeenReleaseVersion ?? defaults.lastSeenReleaseVersion,
+      cachedReleases: parsed.cachedReleases ?? defaults.cachedReleases
     };
   }
 
@@ -1261,7 +1291,7 @@ export class LaunchdeckDatabase {
     }
   }
 
-  updateSettings(partial: Partial<AppSettings>): AppSettings {
+  updateSettings(partial: AppSettingsUpdate): AppSettings {
     const current = this.getSettings();
     const requestedDispatchMode = (partial as { defaultDispatchMode?: string }).defaultDispatchMode;
     const next: AppSettings = {
@@ -1275,7 +1305,8 @@ export class LaunchdeckDatabase {
         : current.mcpConfig,
       toolOverrides: partial.toolOverrides ?? current.toolOverrides,
       customTools: partial.customTools ?? current.customTools,
-      dismissedSuggestionPaths: partial.dismissedSuggestionPaths ?? current.dismissedSuggestionPaths
+      dismissedSuggestionPaths: partial.dismissedSuggestionPaths ?? current.dismissedSuggestionPaths,
+      liveAgent: partial.liveAgent ? { ...current.liveAgent, ...partial.liveAgent } : current.liveAgent
     };
     this.cachedSettings = next;
     if (!this.closed) {

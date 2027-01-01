@@ -38,7 +38,9 @@ export const Sidebar: React.FC = () => {
     suggestionCount,
     openProjectContextMenu,
     refreshCollections,
-    pushToast
+    pushToast,
+    appVersion,
+    setWhatsNewOpen
   } = useLauncherStore();
 
   const [creatingCollection, setCreatingCollection] = useState(false);
@@ -210,6 +212,7 @@ export const Sidebar: React.FC = () => {
           <Plus className="w-4 h-4" aria-hidden="true" />
           {suggestionCount > 0 && <span className="absolute top-0 right-0 w-2 h-2 rounded-full bg-[#E5A93B] ring-2 ring-[#19191D]" />}
         </button>
+        <button type="button" onClick={() => setWhatsNewOpen(true)} title="What's New & Release History" className="mt-auto px-1 py-1 text-[9px] font-mono text-[#646975] hover:text-[#EAECEF]">v{appVersion}</button>
       </aside>
     );
   }
@@ -397,6 +400,7 @@ export const Sidebar: React.FC = () => {
             Add Project
             {suggestionCount > 0 && <span className="ml-1 w-1.5 h-1.5 rounded-full bg-[#E5A93B]" />}
           </button>
+          <button type="button" onClick={() => setWhatsNewOpen(true)} className="mt-1 w-full text-center text-[10px] font-mono text-[#646975] hover:text-[#EAECEF]">v{appVersion} · What’s New</button>
         </div>
       </nav>
 

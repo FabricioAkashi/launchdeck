@@ -8,6 +8,7 @@ import { ProjectDetail } from './components/ProjectDetail';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
+import { WhatsNewModal } from './components/WhatsNewModal';
 import { useLauncherStore } from './store/useLauncherStore';
 
 export default function App() {
@@ -21,6 +22,13 @@ export default function App() {
     setUpdateStatus,
     refreshProjects,
     setCommandPaletteOpen,
+    setLiveAgentState,
+    appendLiveAgentDelta,
+    setWhatsNewOpen,
+    initialized,
+    appVersion,
+    settings,
+    releaseHistory,
     toasts,
     dismissToast
   } = useLauncherStore();
@@ -44,6 +52,8 @@ export default function App() {
     const offUpdate = window.launchdeck.onUpdateStatus((status) => {
       setUpdateStatus(status);
     });
+    const offLiveDelta = window.launchdeck.onLiveAgentDelta((projectId, delta) => appendLiveAgentDelta(projectId, delta));
+    const offLiveState = window.launchdeck.onLiveAgentState((state) => setLiveAgentState(state));
 
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -59,6 +69,8 @@ export default function App() {
       offProjects();
       offTray();
       offUpdate();
+      offLiveDelta();
+      offLiveState();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [
@@ -66,10 +78,17 @@ export default function App() {
     applyRunningStates,
     appendLogs,
     setUpdateStatus,
+    setLiveAgentState,
+    appendLiveAgentDelta,
     refreshProjects,
     selectProject,
     setCommandPaletteOpen
   ]);
+
+  useEffect(() => {
+    if (!initialized || !appVersion || !releaseHistory.length) return;
+    if (settings.lastSeenReleaseVersion !== `v${appVersion}`) setWhatsNewOpen(true);
+  }, [initialized, appVersion, settings.lastSeenReleaseVersion, releaseHistory.length, setWhatsNewOpen]);
 
   const selectedProject = useMemo(
     () => projects.find((p) => p.id === selectedProjectId) ?? null,
@@ -98,6 +117,7 @@ export default function App() {
       <SettingsModal />
       <CommandPalette />
       <ProjectContextMenu />
+      <WhatsNewModal />
 
       {/* Toast Notifications */}
       {toasts.length > 0 && (

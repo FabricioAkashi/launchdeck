@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   ArrowUpCircle,
+  Gauge,
   GitBranch,
   PanelLeft,
   RefreshCw,
@@ -23,8 +24,36 @@ export const TopBar: React.FC = () => {
     rescanning,
     runningStates,
     gitByProject,
-    updateStatus
+    updateStatus,
+    agentAvailable,
+    agentUsage,
+    refreshAgentUsage,
+    liveAgentStates
   } = useLauncherStore();
+  const refreshedTurns = useRef<Record<string, number>>({});
+
+  useEffect(() => {
+    if (!agentAvailable) return;
+    const timer = setTimeout(() => void refreshAgentUsage(), 2500);
+    return () => clearTimeout(timer);
+  }, [agentAvailable, refreshAgentUsage]);
+
+  useEffect(() => {
+    if (!agentAvailable) return;
+    let shouldRefresh = false;
+    for (const state of Object.values(liveAgentStates)) {
+      const previous = refreshedTurns.current[state.projectId] ?? 0;
+      if (state.status === 'starting' && state.turnCount === 0) {
+        refreshedTurns.current[state.projectId] = -1;
+        continue;
+      }
+      if (state.status === 'idle' && state.turnCount > previous) {
+        refreshedTurns.current[state.projectId] = state.turnCount;
+        shouldRefresh = true;
+      }
+    }
+    if (shouldRefresh) void refreshAgentUsage();
+  }, [agentAvailable, liveAgentStates, refreshAgentUsage]);
 
   const runningCount = Object.keys(runningStates).length;
   const activeProject = useMemo(
@@ -126,6 +155,11 @@ export const TopBar: React.FC = () => {
 
       {/* Right: Update Pill, Compact Ctrl+K, Rescan, Settings */}
       <div className="flex items-center gap-1.5 shrink-0 app-no-drag">
+        {agentAvailable && agentUsage?.supported && agentUsage.buckets.length > 0 && (() => {
+          const remaining = Math.round(Math.min(...agentUsage.buckets.map((bucket) => bucket.remainingPercent)));
+          const tone = remaining < 10 ? 'text-[#E05252]' : remaining < 25 ? 'text-[#E5A93B]' : 'text-[#9297A3]';
+          return <button type="button" onClick={() => void refreshAgentUsage()} title="Refresh Antigravity quota" className={`h-7 px-2 rounded-full bg-[#19191D] text-[10px] font-mono inline-flex items-center gap-1.5 hover:bg-[#25252C] ${tone}`}><Gauge className="w-3 h-3" aria-hidden="true" />{remaining}%</button>;
+        })()}
         {updateStatus.state === 'downloading' && (
           <span
             title="Downloading Launchdeck update in background"

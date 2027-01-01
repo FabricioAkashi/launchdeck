@@ -8,7 +8,67 @@ export type PromptEntryType = 'prompt' | 'spec' | 'chat_link' | 'idea';
 
 export type PromptDispatchStatus = 'draft' | 'sent' | 'done';
 
-export type AgentDispatchMode = 'cli_terminal' | 'cli_headless' | 'clipboard_focus';
+export type AgentDispatchMode = 'cli_terminal' | 'cli_headless' | 'clipboard_focus' | 'live_stream';
+
+export type AgentEffortLevel = 'low' | 'medium' | 'high';
+export type AgyApprovalMode = 'accept-edits' | 'auto';
+
+export interface LiveAgentSettings {
+  cliPath: string;
+  defaultModel: string;
+  defaultEffort: AgentEffortLevel;
+  preferSingleAgentHint: boolean;
+  approvalMode: AgyApprovalMode;
+  idleMinutes: number;
+  maxTurns: number;
+  quotaWarnThreshold: number;
+}
+
+export interface AgyModelOption {
+  id: string;
+  label: string;
+  tier?: 'fast' | 'standard' | 'pro';
+}
+
+export interface AgyUsageBucket {
+  group: string;
+  remainingPercent: number;
+  resetAt?: string | null;
+}
+
+export interface AgyUsageSummary {
+  fetchedAt: string;
+  supported: boolean;
+  buckets: AgyUsageBucket[];
+  rawError?: string | null;
+}
+
+export interface LiveTokenUsage {
+  inputTokens: number;
+  outputTokens: number;
+}
+
+export interface LiveAgentState {
+  projectId: string;
+  status: 'idle' | 'starting' | 'streaming' | 'error';
+  conversationId: string | null;
+  model: string;
+  effort: AgentEffortLevel;
+  turnCount: number;
+  maxTurns: number;
+  streamBuffer: string;
+  lastError: string | null;
+  lastTurnUsage?: LiveTokenUsage | null;
+  sessionUsage?: LiveTokenUsage | null;
+}
+
+export interface ReleaseNoteItem {
+  version: string;
+  name: string;
+  body: string;
+  publishedAt: string;
+  htmlUrl: string;
+}
 
 export type PromptSource = 'user' | 'agent' | 'repo_file';
 
@@ -224,7 +284,14 @@ export interface AppSettings {
   toolOverrides: Record<string, string>;
   customTools: Array<{ id: string; name: string; commandOrPath: string }>;
   dismissedSuggestionPaths: string[];
+  liveAgent: LiveAgentSettings;
+  lastSeenReleaseVersion: string | null;
+  cachedReleases: ReleaseNoteItem[];
 }
+
+export type AppSettingsUpdate = Partial<Omit<AppSettings, 'liveAgent'>> & {
+  liveAgent?: Partial<LiveAgentSettings>;
+};
 
 export interface DispatchPromptResult {
   prompt: PromptEntry;

@@ -2,7 +2,7 @@
 
 - **Repository**: https://github.com/FabricioAkashi/launchdeck
 - **Local Path**: `C:\dev\launchdeck`
-- **Latest Published Release**: `v0.2.1` (2027-01-01)
+- **Latest Published Release**: `v0.3.0` (2027-01-01)
 - **Runtime Data Path**: `%APPDATA%\Launchdeck\` (`launchdeck.db` + `covers/`)
 - **Stack**: Electron 35, React 19, TypeScript, Vite (`electron-vite`), Tailwind CSS v4, Zustand, `sql.js` (WASM SQLite), `@modelcontextprotocol/sdk`, `electron-updater`, Vitest
 
@@ -23,14 +23,14 @@
 - **Prompts & Notes Vault**: Per-project Markdown vault (`Prompt`, `Spec`, `Chat Link`, `Idea`) with auto-indexed repo specs (`AGENTS.md`, `CLAUDE.md`, `README.md`), copy-to-clipboard, docked bottom Agent Prompt bar, and JSON Backup/Restore in Settings.
 
 ### 2. Agent & MCP Integration
-- **Local Loopback MCP Server**: Bound strictly to `127.0.0.1:48215/mcp` with loopback `Host`/`Origin` enforcement (`403`), constant-time Bearer token auth (`401`), `413 Payload Too Large` guard, and media path-traversal/extension validation, exposing 6 tools:
+- **Local Loopback MCP Server**: Bound strictly to `127.0.0.1:48215/mcp` with loopback `Host`/`Origin` enforcement (`403`), constant-time Bearer token auth (`401`), `413 Payload Too Large` guard, and media path-traversal/extension validation, exposing 5 tools:
   - `launchdeck_list_projects` (includes `hasCoverImage`, `hasHeroImage`, `isRunning`, `pendingPromptCount`)
   - `launchdeck_upsert_project` (Zod-validated, respects user `lockedFields`)
   - `launchdeck_set_media` (`filePath`, `imageUrl`, `base64Png`, or `captureFromUrl` with Live Preview capture reuse, traversal/extension guard, 10MB/MIME limit, and orphan PNG cleanup)
   - `launchdeck_log_session` (appends `Agent Log` entries)
-  - `launchdeck_get_pending_prompts` (deprecated compatibility stub; returns no prompts)
   - `launchdeck_control_project` (`start` / `stop` / `status`)
 - **Sync Activity & Unread Indicators**: Tracks the latest 50 automated sync events (`agent_sync_events` in Settings → Recent Sync Activity) and displays a subtle Amber Copper unread dot on projects updated by agents since last viewed (`lastAgentSyncAt > lastViewedAt`).
+- **Live Agent Bridge**: User-triggered persistent `agy` streaming sessions with visible output, session limits, idle cleanup, batched drafts, model/effort selection, optional quota hints, and a cached What's New release history modal.
 - **Antigravity Integration**:
   - Antigravity workspaces from `storage.json` and `workspaceStorage/*/workspace.json`, plus watched-folder project candidates, appear in Add Project suggestions and require an explicit add action.
   - `.launchdeck.json` manifest watcher with SHA-256 skip-unchanged hashing and `lockedFields` protection.
@@ -61,6 +61,14 @@
 ---
 
 ## Release History & Past Updates
+
+### `v0.3.0` (2027-01-01)
+- **Live Agent Bridge**: Added persistent Antigravity CLI streaming sessions with per-project conversation reuse, live output, model and effort selection, session limits, stop/reset controls, and idle cleanup.
+- **Prompt Workflow**: Added live dispatch for prompts and batched drafts, with explicit quota confirmation and optional single-agent preference hints.
+- **Usage & Models**: Added CLI discovery, model selection, usage summaries, and quota display; parser support follows the installed CLI's model and usage formats.
+- **What's New**: Added cached GitHub release history with a first-run summary modal and sidebar access.
+- **MCP Cleanup**: Removed the deprecated pending-prompts tool.
+- **Validation**: 59 tests pass across 15 files; typecheck and production build pass.
 
 ### `v0.2.0` (2026-12-31)
 - **Matte Studio UI Refresh & Custom Icon**: Redesigned interface in Warm Obsidian + Amber Copper with floating 3-pane cards, right-hand `ProjectInspector` rail, docked Agent Prompt bar, fluid `--ease-out-expo` sliding pills & animations, and a new multi-resolution Warm Obsidian + Amber Copper app/tray icon (`scripts/generate-icons.mjs`).

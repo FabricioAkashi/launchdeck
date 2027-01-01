@@ -1,14 +1,18 @@
 import { create } from 'zustand';
 import type {
   AppSettings,
+  AgyModelOption,
+  AgyUsageSummary,
   Collection,
   ExternalToolConfig,
   GitStatusInfo,
   McpServerStatus,
+  LiveAgentState,
   ProcessLogEntry,
   Project,
   ProjectKind,
   ProjectStatus,
+  ReleaseNoteItem,
   RunningProjectState,
   UpdateStatus,
   WatchedFolder
@@ -41,6 +45,12 @@ interface LauncherState {
   settings: AppSettings;
   mcpStatus: McpServerStatus | null;
   appVersion: string;
+  agentAvailable: boolean;
+  agentPath: string | null;
+  agentModels: AgyModelOption[];
+  agentUsage: AgyUsageSummary | null;
+  liveAgentStates: Record<string, LiveAgentState>;
+  releaseHistory: ReleaseNoteItem[];
   updateStatus: UpdateStatus;
   runningStates: Record<string, RunningProjectState>;
   logsByProject: Record<string, ProcessLogEntry[]>;
@@ -60,6 +70,7 @@ interface LauncherState {
   addModalOpen: boolean;
   settingsModalOpen: boolean;
   commandPaletteOpen: boolean;
+  whatsNewOpen: boolean;
   projectContextMenu: { projectId: string; x: number; y: number } | null;
   previewOverlayCount: number;
   previewSuspended: boolean;
@@ -87,6 +98,14 @@ interface LauncherState {
   setAddModalOpen: (open: boolean) => void;
   setSettingsModalOpen: (open: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
+  setWhatsNewOpen: (open: boolean) => void;
+  closeWhatsNew: () => Promise<void>;
+  setLiveAgentState: (state: LiveAgentState) => void;
+  appendLiveAgentDelta: (projectId: string, delta: string) => void;
+  refreshAgentAvailability: () => Promise<void>;
+  refreshAgentModels: () => Promise<void>;
+  refreshAgentUsage: () => Promise<void>;
+  refreshReleaseHistory: (refresh?: boolean) => Promise<void>;
   openProjectContextMenu: (projectId: string, x: number, y: number) => void;
   closeProjectContextMenu: () => void;
   pushPreviewOverlay: () => void;
@@ -124,14 +143,23 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
     launchAtLogin: false,
     lowMemoryTrayMode: false,
     autoDiscoverAntigravity: true,
-    defaultDispatchMode: 'clipboard_focus',
+    defaultDispatchMode: 'live_stream',
     mcpConfig: { enabled: true, port: 48215, token: '' },
     toolOverrides: {},
     customTools: [],
-    dismissedSuggestionPaths: []
+    dismissedSuggestionPaths: [],
+    liveAgent: { cliPath: '', defaultModel: '', defaultEffort: 'low', preferSingleAgentHint: true, approvalMode: 'accept-edits', idleMinutes: 8, maxTurns: 8, quotaWarnThreshold: 15 },
+    lastSeenReleaseVersion: null,
+    cachedReleases: []
   },
   mcpStatus: null,
   appVersion: '0.1.0',
+  agentAvailable: false,
+  agentPath: null,
+  agentModels: [],
+  agentUsage: null,
+  liveAgentStates: {},
+  releaseHistory: [],
   updateStatus: { state: 'idle' },
   runningStates: {},
   logsByProject: {},
@@ -149,6 +177,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   addModalOpen: false,
   settingsModalOpen: false,
   commandPaletteOpen: false,
+  whatsNewOpen: false,
   projectContextMenu: null,
   previewOverlayCount: 0,
   previewSuspended: false,
@@ -193,11 +222,14 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         settings,
         mcpStatus,
         appVersion,
+        releaseHistory: settings.cachedReleases,
         updateStatus,
         runningStates: stateMap,
         initialized: true,
         loading: false
       });
+      void get().refreshAgentAvailability();
+      void get().refreshReleaseHistory(true);
     } catch (err) {
       set({ initialized: true, loading: false });
       get().pushToast(
@@ -241,7 +273,37 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
       window.launchdeck.getMcpStatus()
     ]);
     set({ externalTools, settings, mcpStatus });
+    void get().refreshAgentAvailability();
   },
+
+  setWhatsNewOpen: (whatsNewOpen) => {
+    set((s) => {
+      const previewSuspended = whatsNewOpen || s.addModalOpen || s.settingsModalOpen || s.commandPaletteOpen || Boolean(s.projectContextMenu) || s.previewOverlayCount > 0;
+      if (previewSuspended !== s.previewSuspended) void window.launchdeck.setPreviewSuspended(previewSuspended);
+      return { whatsNewOpen, previewSuspended };
+    });
+  },
+
+  closeWhatsNew: async () => {
+    const version = get().appVersion;
+    if (version) await window.launchdeck.markReleaseSeen(`v${version}`);
+    get().setWhatsNewOpen(false);
+    set((s) => ({ settings: { ...s.settings, lastSeenReleaseVersion: version ? `v${version}` : s.settings.lastSeenReleaseVersion } }));
+  },
+
+  setLiveAgentState: (state) => set((s) => ({ liveAgentStates: { ...s.liveAgentStates, [state.projectId]: state } })),
+  appendLiveAgentDelta: (projectId, delta) => set((s) => {
+    const current = s.liveAgentStates[projectId];
+    if (!current) return s;
+    return { liveAgentStates: { ...s.liveAgentStates, [projectId]: { ...current, streamBuffer: `${current.streamBuffer}${delta}`.slice(-24_000) } } };
+  }),
+  refreshAgentAvailability: async () => {
+    const availability = await window.launchdeck.getAgentAvailability();
+    set({ agentAvailable: availability.available, agentPath: availability.resolvedPath });
+  },
+  refreshAgentModels: async () => set({ agentModels: await window.launchdeck.getAgentModels() }),
+  refreshAgentUsage: async () => set({ agentUsage: await window.launchdeck.getAgentUsage() }),
+  refreshReleaseHistory: async (refresh = false) => set({ releaseHistory: await window.launchdeck.getReleaseHistory(refresh) }),
 
   rescanFolders: async () => {
     set({ rescanning: true });
@@ -295,6 +357,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         addModalOpen ||
         s.settingsModalOpen ||
         s.commandPaletteOpen ||
+        s.whatsNewOpen ||
         Boolean(s.projectContextMenu) ||
         s.previewOverlayCount > 0;
       if (previewSuspended !== s.previewSuspended) {
@@ -309,6 +372,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         s.addModalOpen ||
         settingsModalOpen ||
         s.commandPaletteOpen ||
+        s.whatsNewOpen ||
         Boolean(s.projectContextMenu) ||
         s.previewOverlayCount > 0;
       if (previewSuspended !== s.previewSuspended) {
@@ -323,6 +387,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         s.addModalOpen ||
         s.settingsModalOpen ||
         commandPaletteOpen ||
+        s.whatsNewOpen ||
         Boolean(s.projectContextMenu) ||
         s.previewOverlayCount > 0;
       if (previewSuspended !== s.previewSuspended) {
@@ -343,7 +408,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   closeProjectContextMenu: () =>
     set((s) => {
       const previewSuspended =
-        s.addModalOpen || s.settingsModalOpen || s.commandPaletteOpen || s.previewOverlayCount > 0;
+        s.addModalOpen || s.settingsModalOpen || s.commandPaletteOpen || s.whatsNewOpen || s.previewOverlayCount > 0;
       if (previewSuspended !== s.previewSuspended) {
         void window.launchdeck.setPreviewSuspended(previewSuspended);
       }
@@ -367,6 +432,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         s.addModalOpen ||
         s.settingsModalOpen ||
         s.commandPaletteOpen ||
+        s.whatsNewOpen ||
         Boolean(s.projectContextMenu) ||
         previewOverlayCount > 0;
       if (previewSuspended !== s.previewSuspended) {
