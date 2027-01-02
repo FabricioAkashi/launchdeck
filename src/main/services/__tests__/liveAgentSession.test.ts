@@ -124,7 +124,7 @@ describe('LiveAgentSessionService', () => {
     expect(children).toHaveLength(1);
   });
 
-  it('uses final result.response when deltas are missing, saves full agent output as done, and gracefully ends a warm worker', async () => {
+  it('uses final result.response when deltas are missing, persists to agent_messages without polluting prompt_entries, and gracefully ends a warm worker', async () => {
     const { project, db, service, children, states } = await setup();
     const turn = service.send(project.id, 'Explain the change');
     await waitForSpawn(children, 1);
@@ -133,13 +133,85 @@ describe('LiveAgentSessionService', () => {
 
     expect(completed.streamBuffer).toBe('# Complete answer\n\nFull Markdown body.');
     expect(completed.sessionActive).toBe(true);
-    expect(db.listPrompts(project.id)).toMatchObject([{ title: 'Live Agent Log', content: '# Complete answer\n\nFull Markdown body.', source: 'agent', dispatchStatus: 'done' }]);
+    expect(completed.threadId).toBeTruthy();
+    // Prompts & Notes vault must NOT be polluted with Live Agent Log cards
+    expect(db.listPrompts(project.id)).toEqual([]);
+    const conversations = db.listAgentConversations(project.id);
+    expect(conversations).toHaveLength(1);
+    expect(conversations[0]).toMatchObject({
+      title: 'Explain the change',
+      agyConversationId: 'conv-final',
+      messageCount: 2
+    });
+    const messages = db.listAgentMessages(conversations[0].id);
+    expect(messages).toMatchObject([
+      { role: 'user', content: 'Explain the change', status: 'done' },
+      {
+        role: 'assistant',
+        content: '# Complete answer\n\nFull Markdown body.',
+        status: 'done',
+        usage: { inputTokens: 4, outputTokens: 9 }
+      }
+    ]);
     expect(service.getActiveStates()).toHaveLength(1);
 
     await service.end(project.id);
     expect(children[0].stdin.writableEnded).toBe(true);
     expect(service.getActiveStates()).toHaveLength(0);
     expect(states.at(-1)).toMatchObject({ projectId: project.id, sessionActive: false });
+  });
+
+  it('switches between multiple threads via --conversation, captures tool steps, marks stopped messages aborted, and recycles on approvalMode change', async () => {
+    const { project, db, service, children } = await setup();
+
+    // Thread 1
+    const conv1 = await service.createConversation({ projectId: project.id, title: 'New Chat' });
+    const turn1 = service.send(project.id, 'Inspect package.json', { conversationId: conv1.id, model: 'model-a' });
+    await waitForSpawn(children, 1);
+    children[0].stdout.write(`${JSON.stringify({ event: 'step_update', step_update: { step_id: 's1', step_type: 'read_file', state: 'DONE', path: 'package.json' } })}\n`);
+    children[0].stdout.write(`${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'agy-thread-1', response: 'Read package.json', usage: { input_tokens: 15, output_tokens: 5 } } })}\n`);
+    await turn1;
+
+    // Thread 1 auto-titled & stored tool event
+    expect(db.getAgentConversation(conv1.id)?.title).toBe('Inspect package.json');
+    expect(db.listAgentMessages(conv1.id)[1].toolEvents).toHaveLength(1);
+
+    // "+ New Chat" creates Thread 2 and gracefully ends Thread 1's warm worker
+    const conv2 = await service.createConversation({ projectId: project.id, title: 'New Chat' });
+    expect(service.hasActiveSessions()).toBe(false);
+    const turn2 = service.send(project.id, 'Refactor theme', { conversationId: conv2.id, model: 'model-a' });
+    await waitForSpawn(children, 2);
+    children[1].stdout.write(`${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'agy-thread-2', response: 'Refactored!', usage: { input_tokens: 20, output_tokens: 10 } } })}\n`);
+    await turn2;
+
+    // Switching back to Thread 1 ends Thread 2's worker and spawns with --conversation agy-thread-1
+    const resume1 = service.send(project.id, 'Continue on package.json', { conversationId: conv1.id, model: 'model-a' });
+    await waitForSpawn(children, 3);
+    const argsForThread1 = spawnMock.mock.calls.at(-1)?.[1] as string[];
+    expect(argsForThread1).toContain('--conversation');
+    expect(argsForThread1).toContain('agy-thread-1');
+
+    // Stopping mid-stream marks the newest assistant message as 'aborted'
+    const stopP = service.stop(project.id);
+    await expect(resume1).rejects.toThrow('Live agent session stopped.');
+    await stopP;
+    const thread1Msgs = db.listAgentMessages(conv1.id);
+    expect(thread1Msgs.at(-1)?.status).toBe('aborted');
+
+    // Changing approvalMode recycles warm worker
+    const turn3 = service.send(project.id, 'Check approval mode', { conversationId: conv2.id, model: 'model-a' });
+    await waitForSpawn(children, 4);
+    children[3].stdout.write(`${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'agy-thread-2', response: 'Checked', usage: { input_tokens: 5, output_tokens: 2 } } })}\n`);
+    await turn3;
+
+    db.updateSettings({ liveAgent: { approvalMode: 'auto' } });
+    const turn4 = service.send(project.id, 'Now with auto mode', { conversationId: conv2.id, model: 'model-a' });
+    await waitForSpawn(children, 5);
+    const autoArgs = spawnMock.mock.calls.at(-1)?.[1] as string[];
+    expect(autoArgs).toContain('--mode');
+    expect(autoArgs).toContain('auto');
+    children[4].stdout.write(`${JSON.stringify({ event: 'result', result: { status: 'SUCCESS', conversation_id: 'agy-thread-2', response: 'Done auto', usage: { input_tokens: 6, output_tokens: 3 } } })}\n`);
+    await turn4;
   });
 
   it('recycles the process when model or effort changes and uses the verified conversation flag', async () => {
@@ -168,7 +240,7 @@ describe('LiveAgentSessionService', () => {
     await new Promise<void>((resolve) => setImmediate(resolve));
     emitResult(children[0], 'Done', 10, 4);
     await successful;
-    expect(children[0].killed).toBe(true);
+    expect(children[0].stdin.writableEnded).toBe(true);
     expect(service.hasActiveSessions()).toBe(false);
 
     const next = service.send(project.id, 'New session');

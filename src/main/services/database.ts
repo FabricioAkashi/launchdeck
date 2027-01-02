@@ -5,7 +5,12 @@ import { createRequire } from 'module';
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
 import { z } from 'zod';
 import {
+  type AgentConversation,
+  type AgentMessage,
+  type AgentMessageRole,
+  type AgentMessageStatus,
   type AgentSyncEvent,
+  type AgentToolEvent,
   type AppSettings,
   type AppSettingsUpdate,
   type BackupPayload,
@@ -13,6 +18,7 @@ import {
   type CreateProjectInput,
   type CreatePromptInput,
   type LaunchTarget,
+  type LiveTokenUsage,
   type LockableProjectField,
   type McpServerConfig,
   type PlayCommand,
@@ -107,6 +113,8 @@ const backupSchema = z.object({
   promptEntries: z.array(z.any()),
   collections: z.array(z.any()),
   watchedFolders: z.array(z.any()),
+  agentConversations: z.array(z.any()).optional(),
+  agentMessages: z.array(z.any()).optional(),
   settings: z.object({
     minimizeToTray: z.boolean().optional(),
     launchAtLogin: z.boolean().optional(),
@@ -347,6 +355,61 @@ export class LaunchdeckDatabase {
     this.populateNormalizedProjectKeys();
     this.runCanonicalDedupeMigration();
     this.runLiveAgentLogMigration();
+    this.runAgentConversationsMigration();
+    this.abortOrphanedStreamingMessages();
+  }
+
+  private runAgentConversationsMigration(): void {
+    const migrationId = 'v0.4.0_agent_conversations';
+    this.db.run(`
+      CREATE TABLE IF NOT EXISTS agent_conversations (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL,
+        agy_conversation_id TEXT,
+        title TEXT NOT NULL,
+        model TEXT NOT NULL DEFAULT '',
+        mode TEXT NOT NULL DEFAULT 'accept-edits',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_agent_conversations_project_updated
+        ON agent_conversations(project_id, updated_at DESC);
+
+      CREATE TABLE IF NOT EXISTS agent_messages (
+        id TEXT PRIMARY KEY,
+        conversation_id TEXT NOT NULL,
+        role TEXT NOT NULL,
+        content TEXT NOT NULL DEFAULT '',
+        tool_events_json TEXT NOT NULL DEFAULT '[]',
+        usage_json TEXT,
+        status TEXT NOT NULL DEFAULT 'done',
+        created_at TEXT NOT NULL,
+        FOREIGN KEY (conversation_id) REFERENCES agent_conversations(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_agent_messages_conv_created
+        ON agent_messages(conversation_id, created_at ASC);
+    `);
+
+    if (!this.queryOne('SELECT id FROM schema_migrations WHERE id = ?', [migrationId])) {
+      this.db.run('INSERT INTO schema_migrations (id, applied_at) VALUES (?, ?)', [
+        migrationId,
+        new Date().toISOString()
+      ]);
+      this.scheduleSave();
+    }
+  }
+
+  private abortOrphanedStreamingMessages(): void {
+    const orphaned = this.queryOne<{ count: number }>(
+      "SELECT COUNT(*) AS count FROM agent_messages WHERE status = 'streaming'"
+    );
+    if (orphaned && Number(orphaned.count) > 0) {
+      this.db.run("UPDATE agent_messages SET status = 'aborted' WHERE status = 'streaming'");
+      this.scheduleSave();
+    }
   }
 
   private runLiveAgentLogMigration(): void {
@@ -1366,12 +1429,230 @@ export class LaunchdeckDatabase {
     return next;
   }
 
+  // ---- Agent Conversations & Messages (v0.4.0) ----
+
+  private rowToAgentConversation(row: Record<string, unknown>): AgentConversation {
+    return {
+      id: String(row.id),
+      projectId: String(row.project_id),
+      agyConversationId: row.agy_conversation_id ? String(row.agy_conversation_id) : null,
+      title: String(row.title || 'New Chat'),
+      model: String(row.model ?? ''),
+      mode: String(row.mode ?? 'accept-edits'),
+      createdAt: String(row.created_at),
+      updatedAt: String(row.updated_at),
+      lastMessagePreview:
+        row.last_message_preview !== undefined && row.last_message_preview !== null
+          ? String(row.last_message_preview)
+          : undefined,
+      messageCount:
+        row.message_count !== undefined && row.message_count !== null
+          ? Number(row.message_count)
+          : undefined
+    };
+  }
+
+  private rowToAgentMessage(row: Record<string, unknown>): AgentMessage {
+    let usage: LiveTokenUsage | null = null;
+    if (typeof row.usage_json === 'string' && row.usage_json) {
+      try {
+        const parsed = JSON.parse(row.usage_json) as Partial<LiveTokenUsage>;
+        if (typeof parsed.inputTokens === 'number' && typeof parsed.outputTokens === 'number') {
+          usage = { inputTokens: parsed.inputTokens, outputTokens: parsed.outputTokens };
+        }
+      } catch {
+        usage = null;
+      }
+    }
+    return {
+      id: String(row.id),
+      conversationId: String(row.conversation_id),
+      role: String(row.role) as AgentMessageRole,
+      content: String(row.content ?? ''),
+      toolEvents: parseJsonArray<AgentToolEvent>(row.tool_events_json),
+      usage,
+      status: String(row.status || 'done') as AgentMessageStatus,
+      createdAt: String(row.created_at)
+    };
+  }
+
+  listAgentConversations(projectId: string): AgentConversation[] {
+    return this.queryAll(
+      `SELECT
+        c.*,
+        (SELECT COUNT(*) FROM agent_messages m WHERE m.conversation_id = c.id) AS message_count,
+        (SELECT m.content FROM agent_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS last_message_preview
+      FROM agent_conversations c
+      WHERE c.project_id = ?
+      ORDER BY c.updated_at DESC, c.rowid DESC`,
+      [projectId]
+    ).map((r) => this.rowToAgentConversation(r));
+  }
+
+  getAgentConversation(id: string): AgentConversation | null {
+    const row = this.queryOne(
+      `SELECT
+        c.*,
+        (SELECT COUNT(*) FROM agent_messages m WHERE m.conversation_id = c.id) AS message_count,
+        (SELECT m.content FROM agent_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC, m.rowid DESC LIMIT 1) AS last_message_preview
+      FROM agent_conversations c
+      WHERE c.id = ?`,
+      [id]
+    );
+    return row ? this.rowToAgentConversation(row) : null;
+  }
+
+  createAgentConversation(input: {
+    projectId: string;
+    title?: string;
+    model?: string;
+    mode?: string;
+    agyConversationId?: string | null;
+  }): AgentConversation {
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    const title = input.title?.trim() || 'New Chat';
+    const settings = this.getSettings();
+    const model = input.model ?? settings.liveAgent.defaultModel ?? '';
+    const mode = input.mode ?? settings.liveAgent.approvalMode ?? 'accept-edits';
+
+    this.db.run(
+      `INSERT INTO agent_conversations (
+        id, project_id, agy_conversation_id, title, model, mode, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, input.projectId, input.agyConversationId ?? null, title, model, mode, now, now]
+    );
+    this.scheduleSave();
+    return this.getAgentConversation(id)!;
+  }
+
+  updateAgentConversation(
+    id: string,
+    patch: {
+      title?: string;
+      agyConversationId?: string | null;
+      model?: string;
+      mode?: string;
+      updatedAt?: string;
+    }
+  ): AgentConversation {
+    const existing = this.getAgentConversation(id);
+    if (!existing) throw new Error(`Agent conversation not found: ${id}`);
+    const nextTitle = patch.title !== undefined ? patch.title.trim() || existing.title : existing.title;
+    const nextAgyId =
+      patch.agyConversationId !== undefined ? patch.agyConversationId : existing.agyConversationId;
+    const nextModel = patch.model !== undefined ? patch.model : existing.model;
+    const nextMode = patch.mode !== undefined ? patch.mode : existing.mode;
+    const nextUpdatedAt = patch.updatedAt ?? new Date().toISOString();
+
+    this.db.run(
+      `UPDATE agent_conversations
+       SET title = ?, agy_conversation_id = ?, model = ?, mode = ?, updated_at = ?
+       WHERE id = ?`,
+      [nextTitle, nextAgyId, nextModel, nextMode, nextUpdatedAt, id]
+    );
+    this.scheduleSave();
+    return this.getAgentConversation(id)!;
+  }
+
+  deleteAgentConversation(id: string): void {
+    this.db.run('DELETE FROM agent_conversations WHERE id = ?', [id]);
+    this.scheduleSave();
+  }
+
+  listAgentMessages(conversationId: string): AgentMessage[] {
+    return this.queryAll(
+      'SELECT * FROM agent_messages WHERE conversation_id = ? ORDER BY created_at ASC, rowid ASC',
+      [conversationId]
+    ).map((r) => this.rowToAgentMessage(r));
+  }
+
+  getAgentMessage(id: string): AgentMessage | null {
+    const row = this.queryOne('SELECT * FROM agent_messages WHERE id = ?', [id]);
+    return row ? this.rowToAgentMessage(row) : null;
+  }
+
+  createAgentMessage(input: {
+    conversationId: string;
+    role: AgentMessageRole;
+    content: string;
+    toolEvents?: AgentToolEvent[];
+    usage?: LiveTokenUsage | null;
+    status?: AgentMessageStatus;
+  }): AgentMessage {
+    const id = crypto.randomUUID();
+    const now = new Date().toISOString();
+    this.db.run(
+      `INSERT INTO agent_messages (
+        id, conversation_id, role, content, tool_events_json, usage_json, status, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        id,
+        input.conversationId,
+        input.role,
+        input.content,
+        JSON.stringify(input.toolEvents ?? []),
+        input.usage ? JSON.stringify(input.usage) : null,
+        input.status ?? 'done',
+        now
+      ]
+    );
+    this.db.run('UPDATE agent_conversations SET updated_at = ? WHERE id = ?', [
+      now,
+      input.conversationId
+    ]);
+    this.scheduleSave();
+    return this.getAgentMessage(id)!;
+  }
+
+  updateAgentMessage(
+    id: string,
+    patch: {
+      content?: string;
+      toolEvents?: AgentToolEvent[];
+      usage?: LiveTokenUsage | null;
+      status?: AgentMessageStatus;
+    }
+  ): AgentMessage {
+    const existing = this.getAgentMessage(id);
+    if (!existing) throw new Error(`Agent message not found: ${id}`);
+    const nextContent = patch.content !== undefined ? patch.content : existing.content;
+    const nextTools = patch.toolEvents !== undefined ? patch.toolEvents : existing.toolEvents;
+    const nextUsage = patch.usage !== undefined ? patch.usage : existing.usage;
+    const nextStatus = patch.status !== undefined ? patch.status : existing.status;
+
+    this.db.run(
+      `UPDATE agent_messages
+       SET content = ?, tool_events_json = ?, usage_json = ?, status = ?
+       WHERE id = ?`,
+      [
+        nextContent,
+        JSON.stringify(nextTools),
+        nextUsage ? JSON.stringify(nextUsage) : null,
+        nextStatus,
+        id
+      ]
+    );
+    this.db.run('UPDATE agent_conversations SET updated_at = ? WHERE id = ?', [
+      new Date().toISOString(),
+      existing.conversationId
+    ]);
+    this.scheduleSave();
+    return this.getAgentMessage(id)!;
+  }
+
   // ---- Backup & Restore ----
 
   exportBackup(): BackupPayload {
     const allPrompts = this.queryAll('SELECT * FROM prompt_entries ORDER BY created_at ASC').map((row) =>
       this.rowToPrompt(row)
     );
+    const allConversations = this.queryAll(
+      'SELECT * FROM agent_conversations ORDER BY created_at ASC'
+    ).map((row) => this.rowToAgentConversation(row));
+    const allMessages = this.queryAll(
+      'SELECT * FROM agent_messages ORDER BY created_at ASC, rowid ASC'
+    ).map((row) => this.rowToAgentMessage(row));
 
     return {
       version: 1,
@@ -1380,7 +1661,9 @@ export class LaunchdeckDatabase {
       promptEntries: allPrompts,
       collections: this.listCollections(),
       watchedFolders: this.listWatchedFolders(),
-      settings: this.getSettings()
+      settings: this.getSettings(),
+      agentConversations: allConversations,
+      agentMessages: allMessages
     };
   }
 
@@ -1389,6 +1672,8 @@ export class LaunchdeckDatabase {
 
     this.db.run('BEGIN TRANSACTION');
     try {
+      this.db.run('DELETE FROM agent_messages');
+      this.db.run('DELETE FROM agent_conversations');
       this.db.run('DELETE FROM collection_projects');
       this.db.run('DELETE FROM collections');
       this.db.run('DELETE FROM prompt_entries');
@@ -1489,6 +1774,42 @@ export class LaunchdeckDatabase {
           wf.path,
           wf.createdAt ?? new Date().toISOString()
         ]);
+      }
+
+      for (const conv of (parsed.agentConversations ?? []) as AgentConversation[]) {
+        this.db.run(
+          `INSERT OR IGNORE INTO agent_conversations (
+            id, project_id, agy_conversation_id, title, model, mode, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            conv.id,
+            conv.projectId,
+            conv.agyConversationId ?? null,
+            conv.title || 'New Chat',
+            conv.model ?? '',
+            conv.mode ?? 'accept-edits',
+            conv.createdAt ?? new Date().toISOString(),
+            conv.updatedAt ?? new Date().toISOString()
+          ]
+        );
+      }
+
+      for (const msg of (parsed.agentMessages ?? []) as AgentMessage[]) {
+        this.db.run(
+          `INSERT OR IGNORE INTO agent_messages (
+            id, conversation_id, role, content, tool_events_json, usage_json, status, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            msg.id,
+            msg.conversationId,
+            msg.role,
+            msg.content ?? '',
+            JSON.stringify(msg.toolEvents ?? []),
+            msg.usage ? JSON.stringify(msg.usage) : null,
+            msg.status === 'streaming' ? 'aborted' : (msg.status ?? 'done'),
+            msg.createdAt ?? new Date().toISOString()
+          ]
+        );
       }
 
       this.populateNormalizedProjectKeys();

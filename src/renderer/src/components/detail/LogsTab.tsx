@@ -14,6 +14,7 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
     clearProjectLogs,
     restartProject,
     setPendingPromptDraft,
+    setActiveDetailTab,
     pushToast
   } = useLauncherStore();
 
@@ -75,7 +76,8 @@ export const LogsTab: React.FC<{ project: Project }> = ({ project }) => {
         return;
       }
       setPendingPromptDraft({ projectId: project.id, text: markdown });
-      pushToast('Loaded error diagnostic into the Agent Prompt bar — press Send.', 'success');
+      setActiveDetailTab('chat');
+      pushToast('Loaded error diagnostic into Chat — press Send.', 'success');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : String(err), 'error');
     } finally {

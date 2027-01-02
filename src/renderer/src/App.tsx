@@ -24,6 +24,8 @@ export default function App() {
     setCommandPaletteOpen,
     setLiveAgentState,
     appendLiveAgentDelta,
+    upsertConversation,
+    upsertMessage,
     setWhatsNewOpen,
     initialized,
     appVersion,
@@ -52,8 +54,16 @@ export default function App() {
     const offUpdate = window.launchdeck.onUpdateStatus((status) => {
       setUpdateStatus(status);
     });
-    const offLiveDelta = window.launchdeck.onLiveAgentDelta((projectId, delta) => appendLiveAgentDelta(projectId, delta));
+    const offLiveDelta = window.launchdeck.onLiveAgentDelta((projectId, delta, conversationId, messageId) =>
+      appendLiveAgentDelta(projectId, delta, conversationId, messageId)
+    );
     const offLiveState = window.launchdeck.onLiveAgentState((state) => setLiveAgentState(state));
+    const offConvUpdated = window.launchdeck.onAgentConversationUpdated((conversation) =>
+      upsertConversation(conversation)
+    );
+    const offMsgUpdated = window.launchdeck.onAgentMessageUpdated((message) =>
+      upsertMessage(message)
+    );
 
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -71,6 +81,8 @@ export default function App() {
       offUpdate();
       offLiveDelta();
       offLiveState();
+      offConvUpdated();
+      offMsgUpdated();
       window.removeEventListener('keydown', onKeyDown);
     };
   }, [
@@ -80,6 +92,8 @@ export default function App() {
     setUpdateStatus,
     setLiveAgentState,
     appendLiveAgentDelta,
+    upsertConversation,
+    upsertMessage,
     refreshProjects,
     selectProject,
     setCommandPaletteOpen

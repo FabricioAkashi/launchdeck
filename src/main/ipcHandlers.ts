@@ -413,8 +413,39 @@ export function registerIpcHandlers(deps: IpcDeps): void {
   );
 
   ipcMain.handle('agent:getAvailability', () => liveAgentSession.getAvailability());
-  ipcMain.handle('agent:liveSend', (_e, input: { projectId: string; prompt: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) =>
-    liveAgentSession.send(input.projectId, input.prompt, input));
+  ipcMain.handle('agent:listConversations', (_e, projectId: string) =>
+    liveAgentSession.listConversations(projectId)
+  );
+  ipcMain.handle(
+    'agent:createConversation',
+    (_e, input: { projectId: string; title?: string; model?: string; mode?: string }) =>
+      liveAgentSession.createConversation(input)
+  );
+  ipcMain.handle(
+    'agent:updateConversation',
+    (_e, conversationId: string, patch: { title?: string }) =>
+      liveAgentSession.updateConversation(conversationId, patch)
+  );
+  ipcMain.handle('agent:deleteConversation', (_e, conversationId: string) =>
+    liveAgentSession.deleteConversation(conversationId)
+  );
+  ipcMain.handle('agent:listMessages', (_e, conversationId: string) =>
+    liveAgentSession.listMessages(conversationId)
+  );
+  ipcMain.handle(
+    'agent:liveSend',
+    (
+      _e,
+      input: {
+        projectId: string;
+        conversationId?: string;
+        prompt: string;
+        model?: string;
+        effort?: 'low' | 'medium' | 'high';
+        preferSingleAgentHint?: boolean;
+      }
+    ) => liveAgentSession.send(input.projectId, input.prompt, input)
+  );
   ipcMain.handle('agent:liveStop', (_e, projectId: string) => liveAgentSession.stop(projectId));
   ipcMain.handle('agent:liveEnd', (_e, projectId: string) => liveAgentSession.end(projectId));
   ipcMain.handle('agent:liveEndAll', () => liveAgentSession.endAll());

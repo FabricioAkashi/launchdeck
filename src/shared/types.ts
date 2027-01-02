@@ -48,8 +48,46 @@ export interface LiveTokenUsage {
   outputTokens: number;
 }
 
+export type AgentMessageRole = 'user' | 'assistant' | 'system';
+export type AgentMessageStatus = 'streaming' | 'done' | 'error' | 'aborted';
+
+export interface AgentToolEvent {
+  id: string;
+  type: string;
+  label: string;
+  detail?: string;
+  status?: 'running' | 'done' | 'skipped' | 'error';
+  timestamp: string;
+}
+
+export interface AgentConversation {
+  id: string;
+  projectId: string;
+  agyConversationId: string | null;
+  title: string;
+  model: string;
+  mode: string;
+  createdAt: string;
+  updatedAt: string;
+  lastMessagePreview?: string;
+  messageCount?: number;
+}
+
+export interface AgentMessage {
+  id: string;
+  conversationId: string;
+  role: AgentMessageRole;
+  content: string;
+  toolEvents: AgentToolEvent[];
+  usage: LiveTokenUsage | null;
+  status: AgentMessageStatus;
+  createdAt: string;
+}
+
 export interface LiveAgentState {
   projectId: string;
+  threadId: string | null;
+  assistantMessageId: string | null;
   sessionActive: boolean;
   status: 'idle' | 'starting' | 'streaming' | 'error';
   conversationId: string | null;
@@ -300,6 +338,7 @@ export interface DispatchPromptResult {
   prompt: PromptEntry;
   mode: AgentDispatchMode;
   message: string;
+  conversationId?: string;
 }
 
 export type UpdateStatus =
@@ -384,6 +423,8 @@ export interface BackupPayload {
   collections: Collection[];
   watchedFolders: WatchedFolder[];
   settings: AppSettings;
+  agentConversations?: AgentConversation[];
+  agentMessages?: AgentMessage[];
 }
 
 export const ACCENT_PALETTE = [

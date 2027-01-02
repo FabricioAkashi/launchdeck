@@ -1,5 +1,7 @@
 import { create } from 'zustand';
 import type {
+  AgentConversation,
+  AgentMessage,
   AppSettings,
   AgyModelOption,
   AgyUsageSummary,
@@ -17,6 +19,8 @@ import type {
   UpdateStatus,
   WatchedFolder
 } from '@shared/types';
+
+export type DetailTab = 'overview' | 'chat' | 'logs' | 'config';
 
 export type SidebarFilter =
   | { type: 'all' }
@@ -50,6 +54,10 @@ interface LauncherState {
   agentModels: AgyModelOption[];
   agentUsage: AgyUsageSummary | null;
   liveAgentStates: Record<string, LiveAgentState>;
+  conversationsByProject: Record<string, AgentConversation[]>;
+  selectedConversationByProject: Record<string, string | null>;
+  messagesByConversation: Record<string, AgentMessage[]>;
+  autoSelectNewThreadForProject: string | null;
   releaseHistory: ReleaseNoteItem[];
   updateStatus: UpdateStatus;
   runningStates: Record<string, RunningProjectState>;
@@ -58,7 +66,7 @@ interface LauncherState {
 
   // Navigation & Filters
   selectedProjectId: string | null; // null => Home Shelf
-  activeDetailTab: 'overview' | 'logs' | 'prompts' | 'config';
+  activeDetailTab: DetailTab;
   previewSourceByProject: Record<string, 'local' | 'url'>;
   sidebarCollapsed: boolean;
   sidebarFilter: SidebarFilter;
@@ -87,8 +95,8 @@ interface LauncherState {
   refreshToolsAndSettings: () => Promise<void>;
   rescanFolders: () => Promise<void>;
 
-  selectProject: (projectId: string | null, tab?: 'overview' | 'logs' | 'prompts' | 'config') => void;
-  setActiveDetailTab: (tab: 'overview' | 'logs' | 'prompts' | 'config') => void;
+  selectProject: (projectId: string | null, tab?: DetailTab) => void;
+  setActiveDetailTab: (tab: DetailTab) => void;
   setPreviewSource: (projectId: string, source: 'local' | 'url') => void;
   toggleSidebar: () => void;
   setSidebarFilter: (filter: SidebarFilter) => void;
@@ -103,7 +111,14 @@ interface LauncherState {
   setWhatsNewOpen: (open: boolean) => void;
   closeWhatsNew: () => Promise<void>;
   setLiveAgentState: (state: LiveAgentState) => void;
-  appendLiveAgentDelta: (projectId: string, delta: string) => void;
+  appendLiveAgentDelta: (projectId: string, delta: string, conversationId?: string | null, messageId?: string | null) => void;
+  loadProjectConversations: (projectId: string) => Promise<AgentConversation[]>;
+  selectConversation: (projectId: string, conversationId: string | null) => Promise<void>;
+  loadConversationMessages: (conversationId: string) => Promise<AgentMessage[]>;
+  upsertConversation: (conversation: AgentConversation) => void;
+  removeConversation: (projectId: string, conversationId: string) => void;
+  upsertMessage: (message: AgentMessage) => void;
+  setAutoSelectNewThreadForProject: (projectId: string | null) => void;
   refreshLiveAgentStates: () => Promise<void>;
   refreshAgentAvailability: () => Promise<void>;
   refreshAgentModels: () => Promise<void>;
@@ -162,6 +177,10 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   agentModels: [],
   agentUsage: null,
   liveAgentStates: {},
+  conversationsByProject: {},
+  selectedConversationByProject: {},
+  messagesByConversation: {},
+  autoSelectNewThreadForProject: null,
   releaseHistory: [],
   updateStatus: { state: 'idle' },
   runningStates: {},
@@ -233,6 +252,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
         loading: false
       });
       void get().refreshAgentAvailability();
+      void get().refreshLiveAgentStates();
       void get().refreshReleaseHistory(true);
     } catch (err) {
       set({ initialized: true, loading: false });
@@ -303,11 +323,141 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
     }
     return { liveAgentStates: { ...s.liveAgentStates, [state.projectId]: state } };
   }),
-  appendLiveAgentDelta: (projectId, delta) => set((s) => {
+  appendLiveAgentDelta: (projectId, delta, conversationId, messageId) => set((s) => {
     const current = s.liveAgentStates[projectId];
-    if (!current) return s;
-    return { liveAgentStates: { ...s.liveAgentStates, [projectId]: { ...current, streamBuffer: `${current.streamBuffer}${delta}`.slice(-24_000) } } };
+    const nextLiveAgentStates = current
+      ? {
+          ...s.liveAgentStates,
+          [projectId]: { ...current, streamBuffer: `${current.streamBuffer}${delta}`.slice(-24_000) }
+        }
+      : s.liveAgentStates;
+
+    const targetConvId = conversationId ?? current?.threadId ?? null;
+    const targetMsgId = messageId ?? current?.assistantMessageId ?? null;
+    let nextMessagesByConversation = s.messagesByConversation;
+    if (targetConvId && targetMsgId) {
+      const existing = s.messagesByConversation[targetConvId];
+      if (existing && existing.some((m) => m.id === targetMsgId)) {
+        nextMessagesByConversation = {
+          ...s.messagesByConversation,
+          [targetConvId]: existing.map((m) =>
+            m.id === targetMsgId ? { ...m, content: `${m.content}${delta}` } : m
+          )
+        };
+      }
+    }
+
+    return {
+      liveAgentStates: nextLiveAgentStates,
+      messagesByConversation: nextMessagesByConversation
+    };
   }),
+  loadProjectConversations: async (projectId) => {
+    const list = await window.launchdeck.listAgentConversations(projectId);
+    let selectedId: string | null = null;
+    set((s) => {
+      const currentSelected = s.selectedConversationByProject[projectId];
+      const stillExists = currentSelected && list.some((c) => c.id === currentSelected);
+      selectedId = stillExists ? currentSelected : (list[0]?.id ?? null);
+      return {
+        conversationsByProject: { ...s.conversationsByProject, [projectId]: list },
+        selectedConversationByProject: { ...s.selectedConversationByProject, [projectId]: selectedId }
+      };
+    });
+    if (selectedId) {
+      void get().loadConversationMessages(selectedId);
+    }
+    return list;
+  },
+  selectConversation: async (projectId, conversationId) => {
+    set((s) => ({
+      selectedConversationByProject: {
+        ...s.selectedConversationByProject,
+        [projectId]: conversationId
+      }
+    }));
+    if (conversationId) {
+      await get().loadConversationMessages(conversationId);
+    }
+  },
+  loadConversationMessages: async (conversationId) => {
+    const messages = await window.launchdeck.listAgentMessages(conversationId);
+    set((s) => ({
+      messagesByConversation: {
+        ...s.messagesByConversation,
+        [conversationId]: messages
+      }
+    }));
+    return messages;
+  },
+  upsertConversation: (conversation) =>
+    set((s) => {
+      const existing = s.conversationsByProject[conversation.projectId] ?? [];
+      const isNew = !existing.some((c) => c.id === conversation.id);
+      const merged = isNew
+        ? [conversation, ...existing]
+        : existing.map((c) => (c.id === conversation.id ? { ...c, ...conversation } : c));
+      merged.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+
+      const currentSelected = s.selectedConversationByProject[conversation.projectId];
+      const shouldAutoSelect =
+        !currentSelected || (isNew && s.autoSelectNewThreadForProject === conversation.projectId);
+
+      return {
+        conversationsByProject: {
+          ...s.conversationsByProject,
+          [conversation.projectId]: merged
+        },
+        selectedConversationByProject: shouldAutoSelect
+          ? {
+              ...s.selectedConversationByProject,
+              [conversation.projectId]: conversation.id
+            }
+          : s.selectedConversationByProject,
+        autoSelectNewThreadForProject:
+          isNew && s.autoSelectNewThreadForProject === conversation.projectId
+            ? null
+            : s.autoSelectNewThreadForProject
+      };
+    }),
+  removeConversation: (projectId, conversationId) =>
+    set((s) => {
+      const existing = s.conversationsByProject[projectId] ?? [];
+      const remaining = existing.filter((c) => c.id !== conversationId);
+      const nextMessages = { ...s.messagesByConversation };
+      delete nextMessages[conversationId];
+      const currentSelected = s.selectedConversationByProject[projectId];
+      const nextSelected =
+        currentSelected === conversationId ? (remaining[0]?.id ?? null) : (currentSelected ?? null);
+      return {
+        conversationsByProject: {
+          ...s.conversationsByProject,
+          [projectId]: remaining
+        },
+        selectedConversationByProject: {
+          ...s.selectedConversationByProject,
+          [projectId]: nextSelected
+        },
+        messagesByConversation: nextMessages
+      };
+    }),
+  upsertMessage: (message) =>
+    set((s) => {
+      const existing = s.messagesByConversation[message.conversationId] ?? [];
+      const idx = existing.findIndex((m) => m.id === message.id);
+      const nextList =
+        idx === -1
+          ? [...existing, message].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          : existing.map((m) => (m.id === message.id ? message : m));
+      return {
+        messagesByConversation: {
+          ...s.messagesByConversation,
+          [message.conversationId]: nextList
+        }
+      };
+    }),
+  setAutoSelectNewThreadForProject: (projectId) =>
+    set({ autoSelectNewThreadForProject: projectId }),
   refreshAgentAvailability: async () => {
     const availability = await window.launchdeck.getAgentAvailability();
     set({ agentAvailable: availability.available, agentPath: availability.resolvedPath });

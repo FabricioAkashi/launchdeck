@@ -59,6 +59,7 @@ export const TopBar: React.FC = () => {
     refreshAgentUsage,
     liveAgentStates,
     refreshLiveAgentStates,
+    selectConversation,
     pushPreviewOverlay,
     popPreviewOverlay,
     pushToast
@@ -490,7 +491,10 @@ export const TopBar: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => {
-                                selectProject(session.projectId);
+                                selectProject(session.projectId, 'chat');
+                                if (session.threadId) {
+                                  void selectConversation(session.projectId, session.threadId);
+                                }
                                 setUsagePanelOpen(false);
                               }}
                               className="min-w-0 flex-1 text-left group"

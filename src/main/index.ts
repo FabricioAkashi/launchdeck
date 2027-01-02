@@ -256,7 +256,11 @@ app.whenReady().then(async () => {
   liveAgentSession = new LiveAgentSessionService({
     db,
     onState: (state) => sendToRenderer('agent:liveState', state),
-    onDelta: (projectId, delta) => sendToRenderer('agent:liveDelta', projectId, delta)
+    onDelta: (projectId, delta, conversationId, messageId) =>
+      sendToRenderer('agent:liveDelta', projectId, delta, conversationId, messageId),
+    onConversationUpdated: (conversation) =>
+      sendToRenderer('agent:conversationUpdated', conversation),
+    onMessageUpdated: (message) => sendToRenderer('agent:messageUpdated', message)
   });
   const agentBridge = new AgentBridgeService({
     db,

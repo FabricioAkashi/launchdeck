@@ -4,9 +4,9 @@ import {
   Copy,
   ExternalLink,
   EyeOff,
-  FileText,
   FolderOpen,
   Globe,
+  MessageSquare,
   Play,
   RotateCw,
   Settings,
@@ -236,11 +236,11 @@ export const ProjectContextMenu: React.FC = () => {
       <button
         type="button"
         role="menuitem"
-        onClick={() => runAndClose(() => selectProject(project.id, 'prompts'))}
+        onClick={() => runAndClose(() => selectProject(project.id, 'chat'))}
         className={itemClass}
       >
-        <FileText className="w-3.5 h-3.5 text-[#9297A3]" aria-hidden="true" />
-        Prompts & Specs
+        <MessageSquare className="w-3.5 h-3.5 text-[#9297A3]" aria-hidden="true" />
+        Open Chat
       </button>
 
       <button

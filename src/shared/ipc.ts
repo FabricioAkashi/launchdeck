@@ -1,5 +1,7 @@
 import type {
+  AgentConversation,
   AgentDispatchMode,
+  AgentMessage,
   AgentSyncEvent,
   AppSettings,
   AppSettingsUpdate,
@@ -127,7 +129,12 @@ export interface LaunchdeckAPI {
     liveOptions?: { model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }
   ) => Promise<DispatchPromptResult>;
   getAgentAvailability: () => Promise<{ available: boolean; resolvedPath: string | null }>;
-  sendLiveAgentPrompt: (input: { projectId: string; prompt: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) => Promise<LiveAgentState>;
+  listAgentConversations: (projectId: string) => Promise<AgentConversation[]>;
+  createAgentConversation: (input: { projectId: string; title?: string; model?: string; mode?: string }) => Promise<AgentConversation>;
+  updateAgentConversation: (conversationId: string, patch: { title?: string }) => Promise<AgentConversation>;
+  deleteAgentConversation: (conversationId: string) => Promise<void>;
+  listAgentMessages: (conversationId: string) => Promise<AgentMessage[]>;
+  sendLiveAgentPrompt: (input: { projectId: string; conversationId?: string; prompt: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) => Promise<LiveAgentState>;
   stopLiveAgent: (projectId: string) => Promise<void>;
   endLiveAgentSession: (projectId: string) => Promise<void>;
   endAllLiveAgentSessions: () => Promise<void>;
@@ -136,7 +143,7 @@ export interface LaunchdeckAPI {
   getLiveAgentStates: () => Promise<LiveAgentState[]>;
   getAgentModels: () => Promise<AgyModelOption[]>;
   getAgentUsage: () => Promise<AgyUsageSummary>;
-  runPromptDraftsBatch: (input: { projectId: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) => Promise<{ sentCount: number; state: LiveAgentState }>;
+  runPromptDraftsBatch: (input: { projectId: string; model?: string; effort?: 'low' | 'medium' | 'high'; preferSingleAgentHint?: boolean }) => Promise<{ sentCount: number; conversationId: string; state: LiveAgentState }>;
   getReleaseHistory: (refresh?: boolean) => Promise<ReleaseNoteItem[]>;
   markReleaseSeen: (version: string) => Promise<void>;
   toggleProjectFieldLock: (
@@ -161,6 +168,8 @@ export interface LaunchdeckAPI {
   onProjectsChanged: (cb: () => void) => () => void;
   onTrayNavigate: (cb: (projectId: string | null) => void) => () => void;
   onUpdateStatus: (cb: (status: UpdateStatus) => void) => () => void;
-  onLiveAgentDelta: (cb: (projectId: string, delta: string) => void) => () => void;
+  onLiveAgentDelta: (cb: (projectId: string, delta: string, conversationId?: string | null, messageId?: string | null) => void) => () => void;
   onLiveAgentState: (cb: (state: LiveAgentState) => void) => () => void;
+  onAgentConversationUpdated: (cb: (conversation: AgentConversation) => void) => () => void;
+  onAgentMessageUpdated: (cb: (message: AgentMessage) => void) => () => void;
 }

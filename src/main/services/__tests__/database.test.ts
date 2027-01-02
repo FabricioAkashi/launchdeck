@@ -331,4 +331,76 @@ describe('LaunchdeckDatabase', () => {
     expect(db.markProjectViewed('nonexistent')).toBeNull();
     expect(db.listAgentSyncEvents()).toEqual([]);
   });
+
+  it('persists agent conversations and messages, cascades deletes, aborts orphaned streaming rows, and round-trips backups', async () => {
+    const dbPath = makeTempDbPath();
+    const db = await LaunchdeckDatabase.open(dbPath);
+    const project = db.createProject({ name: 'Chat App', kind: 'code', rootPath: 'C:\\work\\chat-app' });
+
+    const conv = db.createAgentConversation({
+      projectId: project.id,
+      title: 'Fix auth redirect',
+      model: 'gemini-pro',
+      agyConversationId: 'agy-conv-42'
+    });
+    const userMsg = db.createAgentMessage({
+      conversationId: conv.id,
+      role: 'user',
+      content: 'Why does login loop?',
+      status: 'done'
+    });
+    const assistantMsg = db.createAgentMessage({
+      conversationId: conv.id,
+      role: 'assistant',
+      content: 'Checking middleware...',
+      toolEvents: [
+        { id: 't1', type: 'read_file', label: 'Read File', detail: 'auth.ts', status: 'done', timestamp: new Date().toISOString() }
+      ],
+      usage: { inputTokens: 120, outputTokens: 45 },
+      status: 'streaming'
+    });
+
+    const listed = db.listAgentConversations(project.id);
+    expect(listed).toHaveLength(1);
+    expect(listed[0]).toMatchObject({
+      id: conv.id,
+      agyConversationId: 'agy-conv-42',
+      messageCount: 2,
+      lastMessagePreview: 'Checking middleware...'
+    });
+    expect(db.listAgentMessages(conv.id).map((m) => m.id)).toEqual([userMsg.id, assistantMsg.id]);
+
+    const backup = db.exportBackup();
+    expect(backup.agentConversations).toHaveLength(1);
+    expect(backup.agentMessages).toHaveLength(2);
+    db.close();
+
+    // Reopening from disk marks orphaned 'streaming' rows as 'aborted'
+    const reopened = await LaunchdeckDatabase.open(dbPath);
+    const reopenedMsgs = reopened.listAgentMessages(conv.id);
+    expect(reopenedMsgs[1].status).toBe('aborted');
+    expect(reopenedMsgs[1].toolEvents).toHaveLength(1);
+    expect(reopenedMsgs[1].usage).toEqual({ inputTokens: 120, outputTokens: 45 });
+
+    // Deleting conversation cascades messages
+    reopened.deleteAgentConversation(conv.id);
+    expect(reopened.listAgentConversations(project.id)).toHaveLength(0);
+    expect(reopened.listAgentMessages(conv.id)).toEqual([]);
+    reopened.close();
+
+    // Restoring backup restores conversations & messages (converting 'streaming' -> 'aborted')
+    const restoredDb = await LaunchdeckDatabase.open(makeTempDbPath());
+    restoredDb.importBackup(backup);
+    expect(restoredDb.listAgentConversations(project.id)).toHaveLength(1);
+    expect(restoredDb.listAgentMessages(conv.id)[1].status).toBe('aborted');
+
+    // Legacy backups without agentConversations/agentMessages still import cleanly
+    const legacyBackup = { ...backup };
+    delete legacyBackup.agentConversations;
+    delete legacyBackup.agentMessages;
+    restoredDb.importBackup(legacyBackup);
+    expect(restoredDb.listProjects(true)).toHaveLength(1);
+    expect(restoredDb.listAgentConversations(project.id)).toEqual([]);
+    restoredDb.close();
+  });
 });

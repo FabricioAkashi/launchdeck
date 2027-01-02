@@ -1,6 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { LaunchdeckAPI } from '../shared/ipc';
-import type { LiveAgentState, ProcessLogEntry, RunningProjectState, UpdateStatus } from '../shared/types';
+import type {
+  AgentConversation,
+  AgentMessage,
+  LiveAgentState,
+  ProcessLogEntry,
+  RunningProjectState,
+  UpdateStatus
+} from '../shared/types';
 
 const api: LaunchdeckAPI = {
   // Projects
@@ -91,6 +98,13 @@ const api: LaunchdeckAPI = {
   dispatchPrompt: (projectId, promptId, mode, targetAgent, liveOptions) =>
     ipcRenderer.invoke('agent:dispatchPrompt', projectId, promptId, mode, targetAgent, liveOptions),
   getAgentAvailability: () => ipcRenderer.invoke('agent:getAvailability'),
+  listAgentConversations: (projectId) => ipcRenderer.invoke('agent:listConversations', projectId),
+  createAgentConversation: (input) => ipcRenderer.invoke('agent:createConversation', input),
+  updateAgentConversation: (conversationId, patch) =>
+    ipcRenderer.invoke('agent:updateConversation', conversationId, patch),
+  deleteAgentConversation: (conversationId) =>
+    ipcRenderer.invoke('agent:deleteConversation', conversationId),
+  listAgentMessages: (conversationId) => ipcRenderer.invoke('agent:listMessages', conversationId),
   sendLiveAgentPrompt: (input) => ipcRenderer.invoke('agent:liveSend', input),
   stopLiveAgent: (projectId) => ipcRenderer.invoke('agent:liveStop', projectId),
   endLiveAgentSession: (projectId) => ipcRenderer.invoke('agent:liveEnd', projectId),
@@ -144,7 +158,13 @@ const api: LaunchdeckAPI = {
     return () => ipcRenderer.removeListener('updater:status', handler);
   },
   onLiveAgentDelta: (cb) => {
-    const handler = (_e: Electron.IpcRendererEvent, projectId: string, delta: string) => cb(projectId, delta);
+    const handler = (
+      _e: Electron.IpcRendererEvent,
+      projectId: string,
+      delta: string,
+      conversationId?: string | null,
+      messageId?: string | null
+    ) => cb(projectId, delta, conversationId, messageId);
     ipcRenderer.on('agent:liveDelta', handler);
     return () => ipcRenderer.removeListener('agent:liveDelta', handler);
   },
@@ -152,6 +172,17 @@ const api: LaunchdeckAPI = {
     const handler = (_e: Electron.IpcRendererEvent, state: LiveAgentState) => cb(state);
     ipcRenderer.on('agent:liveState', handler);
     return () => ipcRenderer.removeListener('agent:liveState', handler);
+  },
+  onAgentConversationUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, conversation: AgentConversation) =>
+      cb(conversation);
+    ipcRenderer.on('agent:conversationUpdated', handler);
+    return () => ipcRenderer.removeListener('agent:conversationUpdated', handler);
+  },
+  onAgentMessageUpdated: (cb) => {
+    const handler = (_e: Electron.IpcRendererEvent, message: AgentMessage) => cb(message);
+    ipcRenderer.on('agent:messageUpdated', handler);
+    return () => ipcRenderer.removeListener('agent:messageUpdated', handler);
   }
 };
 

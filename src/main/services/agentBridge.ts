@@ -73,9 +73,14 @@ export class AgentBridgeService {
 
     if (mode === 'live') {
       if (!this.deps.liveAgentSession) throw new Error('Live agent sessions are unavailable.');
-      await this.deps.liveAgentSession.send(projectId, payload, liveOptions);
+      const state = await this.deps.liveAgentSession.send(projectId, payload, liveOptions);
       const updated = this.deps.db.markPromptStatus(prompt.id, 'sent', 'agy');
-      return { prompt: updated, mode, message: `Completed a live agent turn for ${project.name}.` };
+      return {
+        prompt: updated,
+        mode,
+        conversationId: state.threadId ?? undefined,
+        message: `Completed a live agent turn for ${project.name}.`
+      };
     }
 
     if (!project.rootPath) {
@@ -129,19 +134,36 @@ export class AgentBridgeService {
   async runDraftsBatch(
     projectId: string,
     options: { model?: string; effort?: AgentEffortLevel; preferSingleAgentHint?: boolean } = {}
-  ): Promise<{ sentCount: number; state: LiveAgentState }> {
+  ): Promise<{ sentCount: number; conversationId: string; state: LiveAgentState }> {
     if (!this.deps.liveAgentSession) throw new Error('Live agent sessions are unavailable.');
     const project = this.deps.db.getProject(projectId);
     if (!project) throw new Error(`Project not found: ${projectId}`);
-    const drafts = this.deps.db.listPrompts(projectId).filter((prompt) => prompt.source === 'user' && prompt.dispatchStatus === 'draft');
+    const drafts = this.deps.db
+      .listPrompts(projectId)
+      .filter((prompt) => prompt.source === 'user' && prompt.dispatchStatus === 'draft');
     if (!drafts.length) throw new Error('There are no prompt drafts to run.');
+
+    const title =
+      drafts.length === 1 ? drafts[0].title : `Drafts (${drafts.length}): ${drafts[0].title}`.slice(0, 56);
+    const thread = await this.deps.liveAgentSession.createConversation({
+      projectId,
+      title,
+      model: options.model
+    });
+
     const prompt = [
       `Run these ${drafts.length} saved prompt draft(s) for ${project.name}. Handle each item in order and summarize the result.`,
-      ...drafts.map((draft, index) => `## ${index + 1}. ${draft.title}\n\n${draft.content.trim() || draft.title}`)
+      ...drafts.map(
+        (draft, index) => `## ${index + 1}. ${draft.title}\n\n${draft.content.trim() || draft.title}`
+      )
     ].join('\n\n');
-    const state = await this.deps.liveAgentSession.send(projectId, prompt, options);
+
+    const state = await this.deps.liveAgentSession.send(projectId, prompt, {
+      ...options,
+      conversationId: thread.id
+    });
     for (const draft of drafts) this.deps.db.markPromptStatus(draft.id, 'sent', 'agy');
     this.deps.notifyProjectsChanged();
-    return { sentCount: drafts.length, state };
+    return { sentCount: drafts.length, conversationId: thread.id, state };
   }
 }

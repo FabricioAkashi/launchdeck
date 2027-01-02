@@ -1,16 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, FileText, Lock, Pencil, Unlock } from 'lucide-react';
-import type { Project, PromptEntry } from '@shared/types';
+import { ArrowUpRight, Lock, MessageSquare, Pencil, Unlock } from 'lucide-react';
+import type { Project } from '@shared/types';
 import { useLauncherStore } from '../../store/useLauncherStore';
-import { formatRelativeDate, PROMPT_TYPE_META } from '../../utils/format';
+import { formatRelativeDate } from '../../utils/format';
 
 export const OverviewTab: React.FC<{ project: Project }> = ({ project }) => {
-  const { refreshProjects, setActiveDetailTab, pushToast } = useLauncherStore();
+  const {
+    refreshProjects,
+    setActiveDetailTab,
+    conversationsByProject,
+    loadProjectConversations,
+    selectConversation,
+    liveAgentStates,
+    pushToast
+  } = useLauncherStore();
 
   const [editingDesc, setEditingDesc] = useState(false);
   const [description, setDescription] = useState(project.description);
   const [savingDesc, setSavingDesc] = useState(false);
-  const [recentPrompts, setRecentPrompts] = useState<PromptEntry[]>([]);
+
+  const recentConversations = (conversationsByProject[project.id] ?? []).slice(0, 4);
+  const liveState = liveAgentStates[project.id];
 
   useEffect(() => {
     setDescription(project.description);
@@ -18,14 +28,8 @@ export const OverviewTab: React.FC<{ project: Project }> = ({ project }) => {
   }, [project.id, project.description]);
 
   useEffect(() => {
-    let active = true;
-    void window.launchdeck.listPrompts(project.id).then((list) => {
-      if (active) setRecentPrompts(list.slice(0, 4));
-    });
-    return () => {
-      active = false;
-    };
-  }, [project.id, project.updatedAt]);
+    void loadProjectConversations(project.id);
+  }, [project.id, loadProjectConversations]);
 
   const descLocked = project.lockedFields.includes('description');
 
@@ -138,58 +142,73 @@ export const OverviewTab: React.FC<{ project: Project }> = ({ project }) => {
         )}
       </section>
 
-      {/* Recent Vault Notes / Agent Logs Highlights */}
+      {/* Recent Conversations */}
       <section className="space-y-2.5">
         <div className="flex items-center justify-between">
-          <h2 className="text-xs font-medium text-[#9297A3]">Recent Notes & Agent Logs</h2>
+          <h2 className="text-xs font-medium text-[#9297A3]">Recent Conversations</h2>
           <button
             type="button"
-            onClick={() => setActiveDetailTab('prompts')}
+            onClick={() => setActiveDetailTab('chat')}
             className="text-xs text-[#9297A3] hover:text-[#EAECEF] inline-flex items-center gap-1 transition-colors"
           >
-            Open Vault
+            Open Chat
             <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         </div>
 
-        {recentPrompts.length === 0 ? (
+        {recentConversations.length === 0 ? (
           <div className="rounded-[12px] bg-[#202026] px-4 py-5 flex items-center justify-between gap-3">
             <div className="flex items-center gap-3 text-xs text-[#9297A3]">
-              <FileText className="w-4 h-4 text-[#646975] shrink-0" aria-hidden="true" />
+              <MessageSquare className="w-4 h-4 text-[#646975] shrink-0" aria-hidden="true" />
               <span>
-                No prompts or session logs yet. Use the prompt bar below or open the Prompts tab.
+                No conversations yet. Send a message below or open the Chat tab.
               </span>
             </div>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-            {recentPrompts.map((entry) => {
-              const meta = PROMPT_TYPE_META[entry.type];
+            {recentConversations.map((conv) => {
+              const isWarmHere = liveState?.sessionActive && liveState.threadId === conv.id;
+              const isStreamingHere =
+                isWarmHere &&
+                (liveState?.status === 'starting' || liveState?.status === 'streaming');
               return (
                 <button
-                  key={entry.id}
+                  key={conv.id}
                   type="button"
-                  onClick={() => setActiveDetailTab('prompts')}
+                  onClick={() => {
+                    void selectConversation(project.id, conv.id);
+                    setActiveDetailTab('chat');
+                  }}
                   className="rounded-[12px] bg-[#202026] hover:bg-[#25252C] p-3.5 text-left transition-colors space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div className="flex items-center gap-1.5">
                       <span
-                        className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${meta.badgeClass}`}
-                      >
-                        {entry.source === 'agent' ? 'Agent Log' : meta.label}
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          isStreamingHere
+                            ? 'bg-[#3FB984] animate-pulse'
+                            : isWarmHere
+                              ? 'bg-[#A78BFA]'
+                              : conv.agyConversationId
+                                ? 'bg-[#646975]'
+                                : 'bg-white/15'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span className="text-[10px] font-mono text-[#9297A3]">
+                        {isStreamingHere ? 'Streaming' : isWarmHere ? 'Warm' : conv.messageCount ? `${conv.messageCount} msg` : 'New'}
                       </span>
-                      {entry.source !== 'agent' && entry.dispatchStatus === 'draft' && <span className="px-2 py-0.5 rounded-full text-[10px] bg-[#2E261A] text-[#E5A93B]">Draft</span>}
                     </div>
                     <span className="font-mono text-[10px] text-[#646975]">
-                      {formatRelativeDate(entry.updatedAt)}
+                      {formatRelativeDate(conv.updatedAt)}
                     </span>
                   </div>
                   <div className="text-[13px] font-medium text-[#EAECEF] truncate">
-                    {entry.title}
+                    {conv.title}
                   </div>
-                  {entry.content && (
-                    <p className="text-xs text-[#9297A3] line-clamp-2">{entry.content}</p>
+                  {conv.lastMessagePreview && (
+                    <p className="text-xs text-[#9297A3] line-clamp-2">{conv.lastMessagePreview}</p>
                   )}
                 </button>
               );

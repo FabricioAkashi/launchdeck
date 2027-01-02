@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   Camera,
-  Copy,
   Code2,
   ExternalLink,
   FolderOpen,
@@ -10,6 +9,7 @@ import {
   Globe,
   Image as ImageIcon,
   Loader2,
+  MessageSquare,
   Monitor,
   Play,
   Radio,
@@ -27,10 +27,10 @@ import { useLauncherStore } from '../store/useLauncherStore';
 import { assetUrl, STATUS_META } from '../utils/format';
 import { ProceduralCover } from './ProceduralCover';
 import { ProjectInspector } from './ProjectInspector';
+import { ChatTab } from './detail/ChatTab';
 import { ConfigTab } from './detail/ConfigTab';
 import { LogsTab } from './detail/LogsTab';
 import { OverviewTab } from './detail/OverviewTab';
-import { PromptsTab } from './detail/PromptsTab';
 
 export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
   const {
@@ -52,6 +52,8 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     agentModels,
     agentUsage,
     liveAgentStates,
+    selectedConversationByProject,
+    selectConversation,
     refreshAgentModels,
     pendingPromptDraft,
     setPendingPromptDraft,
@@ -63,7 +65,6 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
   const [dispatchMode, setDispatchMode] = useState<AgentDispatchMode>(settings.defaultDispatchMode);
   const [sendingPrompt, setSendingPrompt] = useState(false);
   const [quotaNeedsConfirm, setQuotaNeedsConfirm] = useState(false);
-  const [liveDrawerExpanded, setLiveDrawerExpanded] = useState(false);
   const [selectedModel, setSelectedModel] = useState(settings.liveAgent.defaultModel);
   const [selectedEffort, setSelectedEffort] = useState(settings.liveAgent.defaultEffort);
   const [preferSingleAgentHint, setPreferSingleAgentHint] = useState(settings.liveAgent.preferSingleAgentHint);
@@ -85,7 +86,6 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
 
   const running = runningStates[project.id];
   const liveState = liveAgentStates[project.id];
-  const showLiveOutput = liveDrawerExpanded;
   const liveTurnRunning = liveState?.status === 'starting' || liveState?.status === 'streaming';
   const lowestQuota = agentUsage?.supported && agentUsage.buckets.length
     ? Math.min(...agentUsage.buckets.map((bucket) => bucket.remainingPercent))
@@ -174,20 +174,16 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     });
   }, [agentAvailable, project.id, refreshAgentModels]);
 
+  // Consume error tail / external prompt drafts into the bottom docked bar when not on Chat tab
   useEffect(() => {
-    if (liveState?.status === 'starting' || liveState?.status === 'streaming') setLiveDrawerExpanded(true);
-  }, [liveState?.status]);
-
-  // Consume error tail / external prompt drafts into the bottom docked Agent Prompt bar
-  useEffect(() => {
-    if (pendingPromptDraft && pendingPromptDraft.projectId === project.id) {
+    if (activeDetailTab !== 'chat' && pendingPromptDraft && pendingPromptDraft.projectId === project.id) {
       setPromptText(pendingPromptDraft.text);
       setPendingPromptDraft(null);
       requestAnimationFrame(() => {
         promptInputRef.current?.focus();
       });
     }
-  }, [pendingPromptDraft, project.id, setPendingPromptDraft]);
+  }, [activeDetailTab, pendingPromptDraft, project.id, setPendingPromptDraft]);
 
   // Compute clamped bounds relative to viewport so native WebContentsView never overflows scroll frame
   const computeClampedBounds = useCallback((): PreviewBounds | null => {
@@ -372,15 +368,37 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     }
   };
 
-  const submitQuickPrompt = async (saveOnly = false, quotaConfirmed = false) => {
+  const submitQuickPrompt = async (quotaConfirmed = false) => {
     const text = promptText.trim();
     if (!text || sendingPrompt) return;
-    if (!saveOnly && !quotaConfirmed && agentUsage?.supported && agentUsage.buckets.length > 0 && lowestQuota < settings.liveAgent.quotaWarnThreshold) {
+    if (!quotaConfirmed && agentUsage?.supported && agentUsage.buckets.length > 0 && lowestQuota < settings.liveAgent.quotaWarnThreshold) {
       setQuotaNeedsConfirm(true);
       return;
     }
     setSendingPrompt(true);
     try {
+      if (dispatchMode === 'live') {
+        const activeConversationId = selectedConversationByProject[project.id] ?? liveState?.threadId ?? undefined;
+        const keepLivePreviewVisible = previewMode === 'live' && activeDetailTab === 'overview';
+        setPromptText('');
+        setQuotaNeedsConfirm(false);
+        if (!keepLivePreviewVisible) {
+          setActiveDetailTab('chat');
+        }
+        const nextState = await window.launchdeck.sendLiveAgentPrompt({
+          projectId: project.id,
+          conversationId: activeConversationId,
+          prompt: text,
+          model: selectedModel || undefined,
+          effort: selectedEffort,
+          preferSingleAgentHint
+        });
+        if (nextState.threadId) {
+          await selectConversation(project.id, nextState.threadId);
+        }
+        return;
+      }
+
       const firstLine = text.split('\n').find((l) => l.trim().length > 0)?.trim() ?? text;
       const title = firstLine.length > 64 ? `${firstLine.slice(0, 61)}...` : firstLine;
       const entry = await window.launchdeck.createPrompt({
@@ -389,11 +407,6 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
         title,
         content: text
       });
-      if (saveOnly) {
-        setPromptText('');
-        pushToast('Saved draft to Prompts & Notes.', 'success');
-        return;
-      }
       const res = await window.launchdeck.dispatchPrompt(
         project.id,
         entry.id,
@@ -438,15 +451,15 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
               className="absolute top-1 bottom-1 left-1 w-[calc(25%-2px)] rounded-[8px] bg-[#25252C] transition-transform duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] pointer-events-none"
               style={{
                 transform: `translateX(${
-                  ['overview', 'logs', 'prompts', 'config'].indexOf(activeDetailTab) * 100
+                  ['overview', 'chat', 'logs', 'config'].indexOf(activeDetailTab) * 100
                 }%)`
               }}
             />
             {(
               [
                 ['overview', 'Overview'],
+                ['chat', 'Chat'],
                 ['logs', 'Logs'],
-                ['prompts', 'Prompts'],
                 ['config', 'Config']
               ] as const
             ).map(([tabId, label]) => {
@@ -464,6 +477,14 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                   }`}
                 >
                   {label}
+                  {tabId === 'chat' && liveState?.sessionActive && (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        liveTurnRunning ? 'bg-[#3FB984] animate-pulse' : 'bg-[#A78BFA]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                  )}
                   {tabId === 'logs' && isRunning && !hasConflict && (
                     <span className="w-1.5 h-1.5 rounded-full bg-[#3FB984]" aria-hidden="true" />
                   )}
@@ -555,7 +576,12 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
           </div>
         </div>
 
-        {/* Scrollable Stage Content */}
+        {/* Stage Content: Full-height ChatTab vs Scrollable Stage */}
+        {activeDetailTab === 'chat' ? (
+          <div key="chat" className="flex-1 min-h-0 overflow-hidden ld-enter-tab">
+            <ChatTab project={project} />
+          </div>
+        ) : (
         <div ref={stageScrollRef} className="flex-1 overflow-y-auto p-4">
           <div key={activeDetailTab} className="ld-enter-tab space-y-5">
             {activeDetailTab === 'overview' && (
@@ -990,38 +1016,48 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
             )}
 
             {activeDetailTab === 'logs' && <LogsTab project={project} />}
-            {activeDetailTab === 'prompts' && <PromptsTab project={project} />}
             {activeDetailTab === 'config' && <ConfigTab project={project} />}
           </div>
         </div>
+        )}
 
-        {/* Bottom Docked Agent Prompt Bar */}
+        {/* Bottom Docked Quick Prompt Bar (hidden on Chat tab which has its own pinned composer) */}
+        {activeDetailTab !== 'chat' && (
         <form
           onSubmit={handleQuickPromptSubmit}
           className="shrink-0 p-3 pt-2.5 border-t border-white/[0.055] bg-[#19191D]"
         >
           {liveState?.sessionActive && (
-            <section className="mb-2 rounded-[10px] bg-[#111113] border border-white/[0.055] overflow-hidden">
-              <div className="min-h-9 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${liveTurnRunning ? 'bg-[#3FB984] animate-pulse' : 'bg-[#646975]'}`} aria-hidden="true" />
-                  <span className="shrink-0 font-medium text-[#EAECEF]">Live Session · {liveTurnRunning ? 'Running' : liveState.status === 'error' ? 'Error' : 'Idle'}</span>
-                  <span className="truncate text-[#9297A3]" title={liveState.model || 'Default model'}>{agentModels.find((model) => model.id === liveState.model)?.label ?? liveState.model ?? 'Default model'}</span>
-                  <span className="hidden sm:inline text-[#646975] font-mono">Turn {liveState.turnCount}/{liveState.maxTurns}</span>
-                </div>
-                <div className="flex shrink-0 items-center gap-2 text-[#9297A3]">
-                  {liveState.lastTurnUsage && <span className="hidden md:inline font-mono">+{liveState.lastTurnUsage.inputTokens.toLocaleString()} in · {liveState.lastTurnUsage.outputTokens.toLocaleString()} out</span>}
-                  {liveState.conversationId && <button type="button" title="Copy session ID" onClick={() => void navigator.clipboard.writeText(liveState.conversationId!)}><Copy className="w-3 h-3" aria-hidden="true" /></button>}
-                  <button type="button" aria-expanded={showLiveOutput} onClick={() => setLiveDrawerExpanded((open) => !open)} className="text-[#C2C6CE] hover:text-white">{showLiveOutput ? 'Hide output' : 'Show output'}</button>
-                  {liveTurnRunning ? (
-                    <button type="button" title="Stop active turn" onClick={() => void window.launchdeck.stopLiveAgent(project.id)} className="inline-flex items-center gap-1 text-[#E05252] hover:text-[#F07878]"><Square className="w-3 h-3" aria-hidden="true" />Stop</button>
-                  ) : (
-                    <button type="button" title="End warm live session" onClick={() => void window.launchdeck.endLiveAgentSession(project.id)} className="inline-flex items-center gap-1 text-[#C2C6CE] hover:text-white"><X className="w-3 h-3" aria-hidden="true" />End Session</button>
-                  )}
-                </div>
+            <div className="mb-2 rounded-[9px] bg-[#111113] border border-white/[0.055] min-h-8 px-2.5 py-1 flex items-center justify-between gap-2 text-[11px]">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${liveTurnRunning ? 'bg-[#3FB984] animate-pulse' : 'bg-[#A78BFA]'}`} aria-hidden="true" />
+                <span className="shrink-0 font-medium text-[#EAECEF]">
+                  {liveTurnRunning ? 'Streaming in Chat' : liveState.status === 'error' ? 'Chat Error' : 'Warm Chat Session'}
+                </span>
+                <span className="hidden sm:inline truncate text-[#9297A3]">
+                  {agentModels.find((model) => model.id === liveState.model)?.label ?? liveState.model ?? 'Default model'}
+                </span>
+                <span className="hidden md:inline text-[#646975] font-mono">Turn {liveState.turnCount}/{liveState.maxTurns}</span>
               </div>
-              {showLiveOutput && <pre className="max-h-[180px] overflow-y-auto border-t border-white/[0.055] px-2.5 py-2 whitespace-pre-wrap break-words font-mono text-[11px] leading-5 text-[#C2C6CE]">{liveState.streamBuffer || liveState.lastError || 'Waiting for the next prompt.'}</pre>}
-            </section>
+              <div className="flex shrink-0 items-center gap-2 text-[#9297A3]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (liveState.threadId) void selectConversation(project.id, liveState.threadId);
+                    setActiveDetailTab('chat');
+                  }}
+                  className="inline-flex items-center gap-1 text-[#EA8949] hover:text-[#F49A56] font-medium"
+                >
+                  <MessageSquare className="w-3 h-3" aria-hidden="true" />
+                  Open Chat
+                </button>
+                {liveTurnRunning ? (
+                  <button type="button" title="Stop active turn" onClick={() => void window.launchdeck.stopLiveAgent(project.id)} className="inline-flex items-center gap-1 text-[#E05252] hover:text-[#F07878]"><Square className="w-3 h-3" aria-hidden="true" />Stop</button>
+                ) : (
+                  <button type="button" title="End warm live session" onClick={() => void window.launchdeck.endLiveAgentSession(project.id)} className="inline-flex items-center gap-1 text-[#C2C6CE] hover:text-white"><X className="w-3 h-3" aria-hidden="true" />End</button>
+                )}
+              </div>
+            </div>
           )}
           <div className="rounded-[12px] bg-[#25252C] p-2.5 flex flex-col gap-2">
             <textarea
@@ -1070,19 +1106,12 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                 <Send className="w-3.5 h-3.5" aria-hidden="true" />
                 {liveState?.status === 'streaming' ? 'Sending…' : 'Send'}
               </button>
-              <button
-                type="button"
-                disabled={sendingPrompt || !promptText.trim()}
-                onClick={() => void submitQuickPrompt(true)}
-                className="h-8 px-2.5 rounded-[9px] bg-[#19191D] hover:bg-[#111113] text-[#9297A3] hover:text-[#EAECEF] text-xs disabled:opacity-40 shrink-0"
-              >
-                Save Draft
-              </button>
             </div>
           </div>
           {!agentAvailable && dispatchMode === 'live' && <p className="mt-1.5 text-[10px] text-[#646975]">Live sessions need the Antigravity CLI. Set its path in Settings or choose Terminal / Headless.</p>}
-          {quotaNeedsConfirm && agentUsage?.supported && <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#E5A93B]"><span>Only {Math.round(lowestQuota)}% quota remaining — Send anyway?</span><button type="button" onClick={() => void submitQuickPrompt(false, true)} className="underline underline-offset-2">Send anyway</button></div>}
+          {quotaNeedsConfirm && agentUsage?.supported && <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#E5A93B]"><span>Only {Math.round(lowestQuota)}% quota remaining — Send anyway?</span><button type="button" onClick={() => void submitQuickPrompt(true)} className="underline underline-offset-2">Send anyway</button></div>}
         </form>
+        )}
       </div>
 
       {/* Right Floating Inspector Rail */}

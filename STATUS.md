@@ -2,7 +2,7 @@
 
 - **Repository**: https://github.com/FabricioAkashi/launchdeck
 - **Local Path**: `C:\dev\launchdeck`
-- **Latest Published Release**: `v0.3.3` (2027-01-01)
+- **Latest Published Release**: `v0.4.0` (2027-01-01)
 - **Runtime Data Path**: `%APPDATA%\Launchdeck\` (`launchdeck.db` + `covers/`)
 - **Stack**: Electron 35, React 19, TypeScript, Vite (`electron-vite`), Tailwind CSS v4, Zustand, `sql.js` (WASM SQLite), `@modelcontextprotocol/sdk`, `electron-updater`, Vitest
 
@@ -13,14 +13,14 @@
 ### 1. Core Desktop Launcher
 - **Matte Studio UI (Warm Obsidian + Amber Copper)**: Floating 3-pane desktop layout (`#111113` canvas, `#19191D` floating panels, `#25252C` matte controls, `#E07A38` Amber Copper primary CTA, `#3FB984` Muted Sage live state), fluid `--ease-out-expo` sliding pills & micro-animations, custom multi-size Warm Obsidian + Amber Copper app/tray icon (`resources/icon.ico`, `icon.png`, `tray-icon.png`), collapsible left sidebar, Home cover-art shelf, right-hand floating Project Inspector rail, and `Ctrl+K` Command Palette.
 - **Opt-In Single-Instance Live Preview (`WebContentsView`)**: Defaults to static cover art (0 MB overhead) with a segmented **`Cover | Live`** toggle on projects with a running localhost URL or live URL. Runs inside a sandboxed `temp-preview` partition with rounded `10px` native corners, Reload, Desktop / Mobile (`390px`) viewport switch, 1-click **Snap Cover**, external link routing, automatic modal/palette/menu suspension, and native right-click context menu (Back/Forward, Reload, Copy/Paste, Open/Copy Link, Snap Cover, Inspect Element).
-- **Right-Click Context Menus**: Matte project context menu across the Sidebar and Home Shelf cards (Run/Stop/Restart, Open Live URL, Open in IDE, Open Folder, Copy Path/URL, Logs/Prompts/Config, Favorite, Hide, Remove) plus native edit context menus on text inputs/selections.
+- **Right-Click Context Menus**: Matte project context menu across the Sidebar and Home Shelf cards (Run/Stop/Restart, Open Live URL, Open in IDE, Open Folder, Copy Path/URL, Logs/Open Chat/Config, Favorite, Hide, Remove) plus native edit context menus on text inputs/selections.
 - **Universal Project Support**: Manages local code/dev-server projects (Node, Vite, Next.js, Python, monorepo multi-command), standalone executables/games (`.exe`, Unity, Godot), and hosted web URLs (Vercel, Lovable, etc.).
 - **RUN Button, `.env` Hygiene & Per-Command Env Vars**: Primary **RUN** button supports toggling between **Local** (commands/binary) and **URL** (live deployment), collapsible per-command `KEY=VALUE` env overrides in Config, and automatic `Missing .env` detection with 1-click **Create from Example** in the Inspector.
 - **Process Manager, Logs & Send Error to Agent**: Concurrent background processes, real-time ANSI-colored stdout/stderr log viewer (`Logs` tab), automatic `localhost` URL detection & browser open, inline `EADDRINUSE` port conflict alert with 1-click **Free Port & Restart**, 1-click **Send Error to Agent** (extracts ANSI-stripped Markdown diagnostic tail into the docked bottom Agent Prompt bar), Windows process-tree termination (`taskkill /T /F`), and idle-gated 30s playtime tracking.
 - **Windows Startup & Low-Memory Tray Mode**: Optional **Start Launchdeck minimized to tray with Windows** (`--hidden`, packaged builds only), reliable Windows window reveal on normal launch, and optional **Low-Memory Tray Mode** (unloads the hidden renderer window after 60s in tray while keeping running projects, scanner, and MCP alive).
 - **Artwork & Live Screenshots**: Deterministic procedural cover cards when no custom image is set; custom upload/drag-drop/paste; 1-click **Capture / Snap Cover** (reuses active Live Preview when open, or falls back to an isolated ephemeral `BrowserWindow` with `temp-screenshot` partition); served via privileged `launchdeck-asset://` protocol with `path.basename` path-traversal protection; replaced PNGs are automatically deleted from disk.
 - **Git & Developer Tools**: Live Git branch, dirty file count, latest commit, and SSH/HTTPS remote links; quick-open buttons for auto-detected/configurable IDEs and terminals (VS Code, Antigravity, Cursor, Windsurf, Windows Terminal, Explorer).
-- **Prompts & Notes Vault**: Per-project Markdown vault (`Prompt`, `Spec`, `Chat Link`, `Idea`) with auto-indexed repo specs (`AGENTS.md`, `CLAUDE.md`, `README.md`), copy-to-clipboard, docked bottom Agent Prompt bar, and JSON Backup/Restore in Settings.
+- **Persistent Chat Threads**: Dedicated top-level **Chat** tab (`Overview | Chat | Logs | Config`) with SQLite-backed `agent_conversations` and `agent_messages`, two-column thread list, Markdown bubbles with fenced code **Copy** buttons, collapsible tool-step chips, live streaming, and warm `--conversation` resume. Replaces the temporary Live Output drawer and standalone **Prompts** tab (underlying `prompt_entries` storage and MCP tools remain intact).
 
 ### 2. Agent & MCP Integration
 - **Local Loopback MCP Server**: Bound strictly to `127.0.0.1:48215/mcp` with loopback `Host`/`Origin` enforcement (`403`), constant-time Bearer token auth (`401`), `413 Payload Too Large` guard, and media path-traversal/extension validation, exposing 5 tools:
@@ -45,9 +45,9 @@
 - **GitHub Actions CI (`.github/workflows/release.yml`)**: Pushing any `v*` tag runs `pnpm run typecheck`, `pnpm test`, pre-creates a single draft GitHub Release, builds & uploads NSIS + portable `.exe`, `.blockmap`, and `latest.yml`, then publishes atomically.
 
 ### 4. Automated Test Coverage
-- **15 test files, 67/67 tests passing** (`pnpm.cmd test`), **0 TypeScript errors** (`pnpm.cmd run typecheck`):
-  - `database.test.ts` (13)
-  - `liveAgentSession.test.ts` (8)
+- **15 test files, 69/69 tests passing** (`pnpm.cmd test`), **0 TypeScript errors** (`pnpm.cmd run typecheck`):
+  - `database.test.ts` (14)
+  - `liveAgentSession.test.ts` (9)
   - `mcpServer.test.ts` (7)
   - `processManager.test.ts` (6)
   - `detector.test.ts` (5)
@@ -65,6 +65,12 @@
 ---
 
 ## Release History & Past Updates
+
+### `v0.4.0` (2027-01-01)
+- **Persistent Chat Threads**: Added `agent_conversations` and `agent_messages` SQLite tables (`ON DELETE CASCADE`, startup orphan recovery, backward-compatible JSON backup/restore) and bound warm `agy` sessions to threads with automatic `--conversation` resume and `approvalMode` worker recycling.
+- **Two-Column Chat UI**: Promoted **Chat** to a top-level tab (`Overview | Chat | Logs | Config`) with thread list (`+ New Chat`, inline rename, delete confirm, warm/streaming dots), Markdown bubbles with fenced code **Copy** buttons, collapsible tool-step chips, live streaming inside the newest bubble, and pinned two-row composer.
+- **Streamlined UI & Handoffs**: Removed the standalone **Prompts** tab and **Save Draft** button, replaced **Recent Notes & Agent Logs** in **Overview** with **Recent Conversations**, updated the context menu to **Open Chat**, and routed **Send Error to Agent** and TopBar active-session clicks straight into **Chat**.
+- **Validation**: 69 tests pass across 15 files; typecheck and production build pass.
 
 ### `v0.3.3` (2027-01-01)
 - **Live Preview `Local | URL` Switch**: Added an independent `Local | URL` segmented toggle inside the Live Preview toolbar (decoupled from the right-hand RUN switch), Start Local Server & Starting dev server placeholders, HTTP readiness polling, multi-port / `localPreviewUrl` override, persistent `persist:launchdeck-preview` partition, and detached DevTools **Inspect** button.
