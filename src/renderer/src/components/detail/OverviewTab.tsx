@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowUpRight, Lock, MessageSquare, Pencil, Unlock } from 'lucide-react';
+import { ArrowUpRight, HelpCircle, Lock, MessageSquare, Pencil, Unlock } from 'lucide-react';
 import type { Project } from '@shared/types';
 import { useLauncherStore } from '../../store/useLauncherStore';
 import { formatRelativeDate } from '../../utils/format';
@@ -12,6 +12,7 @@ export const OverviewTab: React.FC<{ project: Project }> = ({ project }) => {
     loadProjectConversations,
     selectConversation,
     liveAgentStates,
+    openGuide,
     pushToast
   } = useLauncherStore();
 
@@ -83,6 +84,15 @@ export const OverviewTab: React.FC<{ project: Project }> = ({ project }) => {
               ) : (
                 <Unlock className="w-3 h-3" aria-hidden="true" />
               )}
+            </button>
+            <button
+              type="button"
+              onClick={() => openGuide('manifests')}
+              title="How field locks & .launchdeck.json sync work"
+              aria-label="How field locks and manifest sync work"
+              className="text-[#646975] hover:text-[#EA8949] p-0.5 rounded transition-colors"
+            >
+              <HelpCircle className="w-3 h-3" aria-hidden="true" />
             </button>
           </div>
 

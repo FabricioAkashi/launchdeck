@@ -315,6 +315,10 @@ export interface McpServerStatus {
   lastError: string | null;
 }
 
+export type GuideModuleId = 'discovery' | 'manifests' | 'mcp' | 'chat' | 'preview';
+
+export type SettingsSectionId = 'general' | 'folders' | 'agent' | 'mcp' | 'tools' | 'backup';
+
 export interface AppSettings {
   minimizeToTray: boolean;
   launchAtLogin: boolean;
@@ -328,6 +332,9 @@ export interface AppSettings {
   liveAgent: LiveAgentSettings;
   lastSeenReleaseVersion: string | null;
   cachedReleases: ReleaseNoteItem[];
+  onboardingDismissed: boolean;
+  onboardingSkippedSteps: string[];
+  onboardingCompletedPreview: boolean;
 }
 
 export type AppSettingsUpdate = Partial<Omit<AppSettings, 'liveAgent'>> & {

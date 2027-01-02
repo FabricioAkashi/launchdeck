@@ -7,6 +7,7 @@ import {
   FolderOpen,
   GitBranch,
   Globe,
+  HelpCircle,
   Image as ImageIcon,
   Loader2,
   MessageSquare,
@@ -45,6 +46,8 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
     launchProject,
     toggleFavorite,
     refreshProjects,
+    refreshToolsAndSettings,
+    openGuide,
     previewSuspended,
     pushPreviewOverlay,
     popPreviewOverlay,
@@ -264,6 +267,11 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
           setPreviewError(res.error ?? 'Failed to load live preview.');
         } else {
           syncBoundsSoon();
+          if (previewSource === 'local' && !settings.onboardingCompletedPreview) {
+            void window.launchdeck
+              .updateSettings({ onboardingCompletedPreview: true })
+              .then(() => refreshToolsAndSettings());
+          }
         }
       });
     });
@@ -499,11 +507,19 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
             })}
           </div>
 
-          {/* Compact Icon-Only Quick-Open Strip */}
+          {/* Compact Quick-Open Strip with distinct short labels for IDEs */}
           <div className="flex items-center gap-1">
             {project.rootPath &&
               installedTools.slice(0, 4).map((tool) => {
                 const isTerm = tool.id === 'terminal';
+                const shortLabel =
+                  tool.id === 'antigravity'
+                    ? 'Agy'
+                    : tool.id === 'vscode'
+                      ? 'VS Code'
+                      : tool.id === 'terminal'
+                        ? 'Term'
+                        : tool.name;
                 return (
                   <button
                     key={tool.id}
@@ -511,14 +527,14 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                     onClick={() => void handleOpenTool(tool.id)}
                     title={`Open in ${tool.name}`}
                     aria-label={`Open in ${tool.name}`}
-                    className="h-8 px-2.5 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] text-xs flex items-center gap-1.5 transition-colors"
+                    className="h-8 px-2.5 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-[#9297A3] hover:text-[#EAECEF] text-[11.5px] font-medium flex items-center gap-1.5 transition-colors"
                   >
                     {isTerm ? (
-                      <Terminal className="w-3.5 h-3.5" aria-hidden="true" />
+                      <Terminal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     ) : (
-                      <Code2 className="w-3.5 h-3.5" aria-hidden="true" />
+                      <Code2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                     )}
-                    <span className="hidden 2xl:inline">{tool.name}</span>
+                    <span className="hidden md:inline">{shortLabel}</span>
                   </button>
                 );
               })}
@@ -874,6 +890,14 @@ export const ProjectDetail: React.FC<{ project: Project }> = ({ project }) => {
                           >
                             <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                             {startingLocal ? 'Starting...' : 'Start Local Server'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openGuide('preview')}
+                            className="inline-flex items-center gap-1 text-[11px] text-[#9297A3] hover:text-[#EA8949] transition-colors"
+                          >
+                            <HelpCircle className="w-3 h-3" aria-hidden="true" />
+                            How Local | URL preview works
                           </button>
                         </div>
                       )}

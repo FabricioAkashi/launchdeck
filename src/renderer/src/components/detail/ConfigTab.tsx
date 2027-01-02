@@ -4,6 +4,7 @@ import {
   ChevronRight,
   EyeOff,
   FolderOpen,
+  HelpCircle,
   Image as ImageIcon,
   Lock,
   Plus,
@@ -25,7 +26,7 @@ import { useLauncherStore } from '../../store/useLauncherStore';
 import { assetUrl, formatRelativeDate } from '../../utils/format';
 
 export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
-  const { refreshProjects, selectProject, pushToast } = useLauncherStore();
+  const { refreshProjects, selectProject, openGuide, pushToast } = useLauncherStore();
 
   const [name, setName] = useState(project.name);
   const [kind, setKind] = useState<ProjectKind>(project.kind);
@@ -274,10 +275,44 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
   const coverPreview = assetUrl(project.coverImage);
   const heroPreview = assetUrl(project.heroImage);
 
+  const jumpToSection = (sectionId: string) => {
+    document.getElementById(sectionId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   return (
-    <form onSubmit={handleSave} className="space-y-4">
+    <form onSubmit={handleSave} className="space-y-4 pb-2">
+      {/* Compact Section Jump Strip + Field Locks Guide Link */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1">
+          {[
+            ['cfg-sec-general', 'General'],
+            ...(kind === 'code' ? [['cfg-sec-commands', 'Run Commands']] : []),
+            ['cfg-sec-actions', 'Actions'],
+            ['cfg-sec-artwork', 'Artwork']
+          ].map(([secId, label]) => (
+            <button
+              key={secId}
+              type="button"
+              onClick={() => jumpToSection(secId)}
+              className="h-7 px-2.5 rounded-[8px] bg-[#202026] hover:bg-[#25252C] text-[11px] text-[#9297A3] hover:text-[#EAECEF] transition-colors"
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <button
+          type="button"
+          onClick={() => openGuide('manifests')}
+          className="inline-flex items-center gap-1 text-[11px] text-[#9297A3] hover:text-[#EA8949] transition-colors"
+        >
+          <HelpCircle className="w-3 h-3" aria-hidden="true" />
+          How field locks & manifests work
+        </button>
+      </div>
+
       {/* General & Paths */}
-      <section className="rounded-[12px] bg-[#202026] p-4 space-y-4">
+      <section id="cfg-sec-general" className="rounded-[12px] bg-[#202026] p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-[#EAECEF]">General & Paths</h2>
           {project.lastAgentSyncAt && (
@@ -441,7 +476,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
 
       {/* Primary Run Commands */}
       {kind === 'code' && (
-        <section className="rounded-[12px] bg-[#202026] p-4 space-y-3">
+        <section id="cfg-sec-commands" className="rounded-[12px] bg-[#202026] p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div>
               <div className="flex items-center gap-2">
@@ -612,7 +647,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
       )}
 
       {/* Secondary Actions */}
-      <section className="rounded-[12px] bg-[#202026] p-4 space-y-3">
+      <section id="cfg-sec-actions" className="rounded-[12px] bg-[#202026] p-4 space-y-3">
         <div className="flex items-center justify-between">
           <div>
             <div className="flex items-center gap-2">
@@ -703,7 +738,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
       </section>
 
       {/* Artwork & Accent */}
-      <section className="rounded-[12px] bg-[#202026] p-4 space-y-4">
+      <section id="cfg-sec-artwork" className="rounded-[12px] bg-[#202026] p-4 space-y-4">
         <h2 className="text-sm font-semibold text-[#EAECEF]">Artwork & Accent</h2>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
@@ -798,13 +833,13 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
         </div>
       </section>
 
-      {/* Footer Actions */}
-      <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+      {/* Sticky Bottom Save & Danger Bar */}
+      <div className="sticky bottom-0 z-10 -mx-1 px-3 py-2.5 rounded-[12px] bg-[#19191D]/95 backdrop-blur-sm border border-white/[0.06] shadow-xl flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={() => void handleHide()}
-            className="h-9 px-3 rounded-[10px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#9297A3] hover:text-[#EAECEF] flex items-center gap-1.5"
+            className="h-8 px-3 rounded-[9px] bg-[#25252C] hover:bg-[#2E2E37] text-xs text-[#9297A3] hover:text-[#EAECEF] flex items-center gap-1.5"
           >
             <EyeOff className="w-3.5 h-3.5" aria-hidden="true" />
             Hide
@@ -813,7 +848,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
           <button
             type="button"
             onClick={() => void handleDelete()}
-            className="h-9 px-3 rounded-[10px] bg-[#E05252]/14 hover:bg-[#E05252]/25 text-xs text-[#F9B4B4] flex items-center gap-1.5"
+            className="h-8 px-3 rounded-[9px] bg-[#E05252]/14 hover:bg-[#E05252]/25 text-xs text-[#F9B4B4] flex items-center gap-1.5"
           >
             <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             Remove
@@ -823,7 +858,7 @@ export const ConfigTab: React.FC<{ project: Project }> = ({ project }) => {
         <button
           type="submit"
           disabled={saving}
-          className="h-9 px-5 rounded-[10px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-60"
+          className="ld-press h-8 px-4 rounded-[9px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 disabled:opacity-60"
         >
           <Save className="w-3.5 h-3.5" aria-hidden="true" />
           {saving ? 'Saving...' : 'Save Configuration'}

@@ -102,7 +102,10 @@ function createDefaultSettings(): AppSettings {
       quotaWarnThreshold: 15
     },
     lastSeenReleaseVersion: null,
-    cachedReleases: []
+    cachedReleases: [],
+    onboardingDismissed: false,
+    onboardingSkippedSteps: [],
+    onboardingCompletedPreview: false
   };
 }
 
@@ -152,7 +155,10 @@ const backupSchema = z.object({
     lastSeenReleaseVersion: z.string().nullable().optional(),
     cachedReleases: z.array(z.object({
       version: z.string(), name: z.string(), body: z.string(), publishedAt: z.string(), htmlUrl: z.string()
-    })).max(15).optional()
+    })).max(15).optional(),
+    onboardingDismissed: z.boolean().optional(),
+    onboardingSkippedSteps: z.array(z.string()).optional(),
+    onboardingCompletedPreview: z.boolean().optional()
   })
 });
 
@@ -660,7 +666,13 @@ export class LaunchdeckDatabase {
       dismissedSuggestionPaths: parsed.dismissedSuggestionPaths ?? [],
       liveAgent: { ...defaults.liveAgent, ...parsed.liveAgent },
       lastSeenReleaseVersion: parsed.lastSeenReleaseVersion ?? defaults.lastSeenReleaseVersion,
-      cachedReleases: parsed.cachedReleases ?? defaults.cachedReleases
+      cachedReleases: parsed.cachedReleases ?? defaults.cachedReleases,
+      onboardingDismissed: parsed.onboardingDismissed ?? defaults.onboardingDismissed,
+      onboardingSkippedSteps: Array.isArray(parsed.onboardingSkippedSteps)
+        ? parsed.onboardingSkippedSteps
+        : defaults.onboardingSkippedSteps,
+      onboardingCompletedPreview:
+        parsed.onboardingCompletedPreview ?? defaults.onboardingCompletedPreview
     };
   }
 
@@ -1405,7 +1417,10 @@ export class LaunchdeckDatabase {
       toolOverrides: partial.toolOverrides ?? current.toolOverrides,
       customTools: partial.customTools ?? current.customTools,
       dismissedSuggestionPaths: partial.dismissedSuggestionPaths ?? current.dismissedSuggestionPaths,
-      liveAgent: partial.liveAgent ? { ...current.liveAgent, ...partial.liveAgent } : current.liveAgent
+      liveAgent: partial.liveAgent ? { ...current.liveAgent, ...partial.liveAgent } : current.liveAgent,
+      onboardingDismissed: partial.onboardingDismissed ?? current.onboardingDismissed,
+      onboardingSkippedSteps: partial.onboardingSkippedSteps ?? current.onboardingSkippedSteps,
+      onboardingCompletedPreview: partial.onboardingCompletedPreview ?? current.onboardingCompletedPreview
     };
     this.cachedSettings = next;
     if (!this.closed) {

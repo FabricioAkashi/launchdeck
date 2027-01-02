@@ -2,6 +2,7 @@ import React, { useEffect, useMemo } from 'react';
 import { X } from 'lucide-react';
 import { AddProjectModal } from './components/AddProjectModal';
 import { CommandPalette } from './components/CommandPalette';
+import { GuideModal } from './components/GuideModal';
 import { HomeShelf } from './components/HomeShelf';
 import { ProjectContextMenu } from './components/ProjectContextMenu';
 import { ProjectDetail } from './components/ProjectDetail';
@@ -22,6 +23,7 @@ export default function App() {
     setUpdateStatus,
     refreshProjects,
     setCommandPaletteOpen,
+    setSettingsModalOpen,
     setLiveAgentState,
     appendLiveAgentDelta,
     upsertConversation,
@@ -69,6 +71,10 @@ export default function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setCommandPaletteOpen(true);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        e.preventDefault();
+        const isOpen = useLauncherStore.getState().settingsModalOpen;
+        setSettingsModalOpen(!isOpen);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -96,7 +102,8 @@ export default function App() {
     upsertMessage,
     refreshProjects,
     selectProject,
-    setCommandPaletteOpen
+    setCommandPaletteOpen,
+    setSettingsModalOpen
   ]);
 
   useEffect(() => {
@@ -129,6 +136,7 @@ export default function App() {
       {/* Modals & Context Menu */}
       <AddProjectModal />
       <SettingsModal />
+      <GuideModal />
       <CommandPalette />
       <ProjectContextMenu />
       <WhatsNewModal />

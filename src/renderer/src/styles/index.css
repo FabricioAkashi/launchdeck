@@ -226,8 +226,23 @@
   }
 }
 
+@keyframes ld-sheet-left-in {
+  from {
+    opacity: 0;
+    transform: translateX(-20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 .ld-enter-stage {
   animation: ld-stage-in 240ms var(--ease-out-expo) both;
+}
+
+.ld-enter-sheet-left {
+  animation: ld-sheet-left-in 220ms var(--ease-out-expo) both;
 }
 
 .ld-enter-tab {

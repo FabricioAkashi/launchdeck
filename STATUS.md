@@ -2,7 +2,7 @@
 
 - **Repository**: https://github.com/FabricioAkashi/launchdeck
 - **Local Path**: `C:\dev\launchdeck`
-- **Latest Published Release**: `v0.4.0` (2027-01-01)
+- **Latest Published Release**: `v0.4.1` (2027-01-01)
 - **Runtime Data Path**: `%APPDATA%\Launchdeck\` (`launchdeck.db` + `covers/`)
 - **Stack**: Electron 35, React 19, TypeScript, Vite (`electron-vite`), Tailwind CSS v4, Zustand, `sql.js` (WASM SQLite), `@modelcontextprotocol/sdk`, `electron-updater`, Vitest
 
@@ -45,8 +45,8 @@
 - **GitHub Actions CI (`.github/workflows/release.yml`)**: Pushing any `v*` tag runs `pnpm run typecheck`, `pnpm test`, pre-creates a single draft GitHub Release, builds & uploads NSIS + portable `.exe`, `.blockmap`, and `latest.yml`, then publishes atomically.
 
 ### 4. Automated Test Coverage
-- **15 test files, 69/69 tests passing** (`pnpm.cmd test`), **0 TypeScript errors** (`pnpm.cmd run typecheck`):
-  - `database.test.ts` (14)
+- **15 test files, 70/70 tests passing** (`pnpm.cmd test`), **0 TypeScript errors** (`pnpm.cmd run typecheck`):
+  - `database.test.ts` (15)
   - `liveAgentSession.test.ts` (9)
   - `mcpServer.test.ts` (7)
   - `processManager.test.ts` (6)
@@ -65,6 +65,12 @@
 ---
 
 ## Release History & Past Updates
+
+### `v0.4.1` (2027-01-01)
+- **Onboarding Checklist & 5-Module Guide**: Added collapsible auto-detecting Getting Started checklist on Home (persisted in `app_settings` + backup JSON), a 2-column 5-module **Launchdeck Guide** modal with live MCP status/masked Bearer token snippets (`agy mcp` + `mcp_config.json`), contextual `"How this works"` links throughout the UI, `Ctrl+K` chapter jumps, and native `WebContentsView` suspension.
+- **Left Slide-Over Settings & Project Config**: Redesigned App Settings into a spacious `940px` left slide-over 2-column sheet (`Ctrl+,` / `Esc`) below the 44px titlebar with 6 category tabs, and added section-jump pills + sticky **Save Configuration** bar to Project Config.
+- **App-Wide UI Polish**: Unified the double left sidebar into a single `236px` floating panel, flattened the TopBar into a clean native titlebar, fixed procedural card badge collisions & duplicate titles, deduplicated `Recently Used` for ≤ 6 projects, locked the Chat header to a single row, and added distinct short labels (`VS Code`, `Agy`, `Term`) on quick-open IDE buttons.
+- **Validation**: 70 tests pass across 15 files; typecheck and production build pass.
 
 ### `v0.4.0` (2027-01-01)
 - **Persistent Chat Threads**: Added `agent_conversations` and `agent_messages` SQLite tables (`ON DELETE CASCADE`, startup orphan recovery, backward-compatible JSON backup/restore) and bound warm `agy` sessions to threads with automatic `--conversation` resume and `approvalMode` worker recycling.

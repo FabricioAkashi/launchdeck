@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Home, Play, Plus, RefreshCw, Search, Settings, Square } from 'lucide-react';
+import { BookOpen, Home, Play, Plus, RefreshCw, Search, Settings, Square } from 'lucide-react';
+import { GUIDE_MODULES } from '../content/guide/modules';
 import { useLauncherStore } from '../store/useLauncherStore';
 
 interface PaletteItem {
@@ -22,6 +23,7 @@ export const CommandPalette: React.FC = () => {
     stopProject,
     setAddModalOpen,
     setSettingsModalOpen,
+    openGuide,
     rescanFolders
   } = useLauncherStore();
 
@@ -113,11 +115,33 @@ export const CommandPalette: React.FC = () => {
           setCommandPaletteOpen(false);
           setSettingsModalOpen(true);
         }
-      }
+      },
+      {
+        id: 'open-guide',
+        label: 'Open Guide',
+        subtitle: 'Interactive 5-module reference for discovery, MCP, Chat, and previews',
+        icon: <BookOpen className="w-3.5 h-3.5 text-[#E07A38]" />,
+        run: () => {
+          setCommandPaletteOpen(false);
+          openGuide('discovery');
+        }
+      },
+      ...GUIDE_MODULES.map((mod) => ({
+        id: `guide-${mod.id}`,
+        label: `Guide: ${mod.shortTitle}`,
+        subtitle: mod.subtitle,
+        badge: `0${mod.number}`,
+        icon: <BookOpen className="w-3.5 h-3.5 text-[#9297A3]" />,
+        run: () => {
+          setCommandPaletteOpen(false);
+          openGuide(mod.id);
+        }
+      }))
     ];
 
     for (const act of appActions) {
-      if (!q || act.label.toLowerCase().includes(q)) list.push(act);
+      const hay = `${act.label} ${act.subtitle ?? ''}`.toLowerCase();
+      if (!q || hay.includes(q)) list.push(act);
     }
 
     return list.slice(0, 14);
@@ -131,6 +155,7 @@ export const CommandPalette: React.FC = () => {
     setCommandPaletteOpen,
     setAddModalOpen,
     setSettingsModalOpen,
+    openGuide,
     rescanFolders
   ]);
 

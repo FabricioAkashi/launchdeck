@@ -3,6 +3,7 @@ import { ExternalLink, FolderPlus, Plus, Square, Terminal } from 'lucide-react';
 import type { ProjectKind } from '@shared/types';
 import { useLauncherStore, type SortMode } from '../store/useLauncherStore';
 import { STATUS_META } from '../utils/format';
+import { OnboardingChecklist } from './OnboardingChecklist';
 import { ProjectCard } from './ProjectCard';
 
 export const HomeShelf: React.FC = () => {
@@ -115,8 +116,9 @@ export const HomeShelf: React.FC = () => {
 
   if (projects.length === 0) {
     return (
-      <div className="h-full flex items-center justify-center p-8">
-        <div className="max-w-lg w-full rounded-[14px] bg-[#202026] p-8 text-center">
+      <div className="p-5 max-w-3xl mx-auto space-y-5">
+        <OnboardingChecklist />
+        <div className="rounded-[14px] bg-[#202026] p-8 text-center">
           <h1 className="text-xl font-semibold text-[#EAECEF] tracking-tight">
             Your Launchdeck library is empty
           </h1>
@@ -157,6 +159,9 @@ export const HomeShelf: React.FC = () => {
 
   return (
     <div className="p-5 space-y-6 max-w-[1600px] mx-auto">
+      {/* Auto-detecting Getting Started Checklist (collapsible & dismissible) */}
+      {sidebarFilter.type === 'all' && <OnboardingChecklist />}
+
       {/* Running Now Live Strip */}
       {runningProjects.length > 0 && (
         <section aria-label="Running Now" className="space-y-2.5">
@@ -228,11 +233,12 @@ export const HomeShelf: React.FC = () => {
         </section>
       )}
 
-      {/* Recently Played Shelf */}
+      {/* Recently Played Shelf (shown once library exceeds 6 projects to avoid duplicating All Projects) */}
       {sidebarFilter.type === 'all' &&
         !searchQuery &&
         kindFilter === 'all' &&
         aiToolFilter === 'all' &&
+        projects.length > 6 &&
         recentlyPlayed.length > 0 && (
           <section aria-label="Recently Played" className="space-y-3">
             <h2 className="text-xs font-medium text-[#9297A3]">Recently Used</h2>

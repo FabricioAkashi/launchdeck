@@ -1,10 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { FolderOpen, Gamepad2, Globe, Loader2, Terminal, X } from 'lucide-react';
+import { FolderOpen, Gamepad2, Globe, HelpCircle, Loader2, Terminal, X } from 'lucide-react';
 import type { DetectedProjectConfig, PlayCommand, ProjectKind, ProjectStatus, ProjectSuggestion } from '@shared/types';
 import { useLauncherStore } from '../store/useLauncherStore';
 
 export const AddProjectModal: React.FC = () => {
-  const { addModalOpen, setAddModalOpen, refreshProjects, refreshSuggestionCount, selectProject, pushToast } =
+  const { addModalOpen, setAddModalOpen, openGuide, refreshProjects, refreshSuggestionCount, selectProject, pushToast } =
     useLauncherStore();
 
   const [mode, setMode] = useState<ProjectKind>('code');
@@ -244,8 +244,21 @@ export const AddProjectModal: React.FC = () => {
 
         <form onSubmit={handleSubmit} className="p-5 space-y-4">
           <section className="rounded-[12px] bg-[#202026] p-3 space-y-2">
-            <div className="flex items-center justify-between">
-              <h3 className="text-xs font-semibold text-[#EAECEF]">Suggested Projects</h3>
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h3 className="text-xs font-semibold text-[#EAECEF]">Suggested Projects</h3>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAddModalOpen(false);
+                    openGuide('discovery');
+                  }}
+                  className="inline-flex items-center gap-1 text-[10.5px] text-[#EA8949] hover:underline"
+                >
+                  <HelpCircle className="w-3 h-3" aria-hidden="true" />
+                  How discovery works
+                </button>
+              </div>
               <button type="button" onClick={() => setShowDismissed((v) => !v)} className="text-[10px] text-[#9297A3] hover:text-[#EAECEF]">
                 {showDismissed ? 'Hide dismissed' : `Show dismissed (${suggestions.filter((s) => s.dismissed).length})`}
               </button>

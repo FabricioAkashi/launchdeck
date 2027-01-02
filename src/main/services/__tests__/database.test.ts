@@ -403,4 +403,47 @@ describe('LaunchdeckDatabase', () => {
     expect(restoredDb.listAgentConversations(project.id)).toEqual([]);
     restoredDb.close();
   });
+
+  it('persists onboarding checklist settings and hydrates defaults for older backups', async () => {
+    const dbPath = makeTempDbPath();
+    const db = await LaunchdeckDatabase.open(dbPath);
+
+    expect(db.getSettings()).toMatchObject({
+      onboardingDismissed: false,
+      onboardingSkippedSteps: [],
+      onboardingCompletedPreview: false
+    });
+
+    db.updateSettings({
+      onboardingDismissed: true,
+      onboardingSkippedSteps: ['mcp'],
+      onboardingCompletedPreview: true
+    });
+    const backup = db.exportBackup();
+    db.close();
+
+    const reopened = await LaunchdeckDatabase.open(dbPath);
+    expect(reopened.getSettings()).toMatchObject({
+      onboardingDismissed: true,
+      onboardingSkippedSteps: ['mcp'],
+      onboardingCompletedPreview: true
+    });
+
+    // Legacy backup missing onboarding fields falls back cleanly to defaults
+    const legacy = {
+      ...backup,
+      settings: { ...backup.settings }
+    };
+    delete (legacy.settings as Partial<typeof legacy.settings>).onboardingDismissed;
+    delete (legacy.settings as Partial<typeof legacy.settings>).onboardingSkippedSteps;
+    delete (legacy.settings as Partial<typeof legacy.settings>).onboardingCompletedPreview;
+
+    reopened.importBackup(legacy);
+    expect(reopened.getSettings()).toMatchObject({
+      onboardingDismissed: false,
+      onboardingSkippedSteps: [],
+      onboardingCompletedPreview: false
+    });
+    reopened.close();
+  });
 });

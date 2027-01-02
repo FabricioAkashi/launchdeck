@@ -209,7 +209,7 @@ export const TopBar: React.FC = () => {
           aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           aria-expanded={!sidebarCollapsed}
           title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          className="h-7 w-7 rounded-[8px] text-[#9297A3] hover:text-[#EAECEF] hover:bg-[#19191D] flex items-center justify-center transition-colors"
+          className="h-7 w-7 rounded-[7px] text-[#9297A3] hover:text-[#EAECEF] hover:bg-white/[0.06] flex items-center justify-center transition-colors"
         >
           <PanelLeft className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -217,7 +217,7 @@ export const TopBar: React.FC = () => {
         <button
           type="button"
           onClick={() => selectProject(null)}
-          className="flex items-center gap-2 px-2 py-1 rounded-[8px] hover:bg-[#19191D] transition-colors shrink-0"
+          className="flex items-center gap-2 px-1.5 py-1 rounded-[7px] hover:bg-white/[0.06] transition-colors shrink-0"
         >
           <svg
             width="20"
@@ -243,54 +243,56 @@ export const TopBar: React.FC = () => {
 
         {activeProject && (
           <div className="hidden md:flex items-center gap-2 min-w-0">
-            <span className="text-[#646975] text-xs">/</span>
+            <span className="text-[#4B505B] text-xs select-none">/</span>
             <span className="text-[13px] font-medium text-[#EAECEF] truncate max-w-[180px]">
               {activeProject.name}
             </span>
 
-            {/* Quiet inline status pill */}
-            {(activeGit?.isRepo || activeProject.lastAgentSyncAt || isActiveRunning) && (
-              <div className="hidden lg:inline-flex items-center gap-2 px-2.5 h-6 rounded-full bg-[#19191D] text-[11px] text-[#9297A3] font-mono">
-                <span
-                  className="w-1.5 h-1.5 rounded-full shrink-0"
-                  style={{
-                    backgroundColor: isActiveRunning
-                      ? '#3FB984'
-                      : activeGit?.dirtyCount
-                        ? '#E5A93B'
-                        : '#3FB984'
-                  }}
-                  aria-hidden="true"
-                />
-                {activeGit?.isRepo && (
-                  <span className="inline-flex items-center gap-1 text-[#EAECEF]">
-                    <GitBranch className="w-3 h-3 text-[#646975]" aria-hidden="true" />
-                    {activeGit.branch}
-                    <span className={activeGit.dirtyCount > 0 ? 'text-[#E5A93B]' : 'text-[#9297A3]'}>
-                      · {activeGit.dirtyCount > 0 ? `${activeGit.dirtyCount} mod` : 'clean'}
+            {activeGit?.isRepo && (
+              <>
+                <span className="hidden lg:block w-px h-3.5 bg-white/[0.08] mx-0.5" aria-hidden="true" />
+                <div
+                  title={
+                    activeGit.dirtyCount > 0
+                      ? `${activeGit.branch} · ${activeGit.dirtyCount} uncommitted changes`
+                      : `${activeGit.branch} · clean working tree`
+                  }
+                  className="hidden lg:inline-flex items-center gap-1.5 text-[11px] font-mono text-[#9297A3] min-w-0"
+                >
+                  <GitBranch className="w-3 h-3 text-[#646975] shrink-0" aria-hidden="true" />
+                  <span className="text-[#C8CCD6] truncate max-w-[130px]">{activeGit.branch}</span>
+                  {activeGit.dirtyCount > 0 && (
+                    <span className="inline-flex items-center gap-1 text-[#E5A93B] shrink-0">
+                      <span className="w-1.5 h-1.5 rounded-full bg-[#E5A93B]" aria-hidden="true" />
+                      {activeGit.dirtyCount}
                     </span>
-                  </span>
-                )}
-                {activeProject.lastAgentSyncAt && (
-                  <span className="text-[#646975]">
-                    {activeGit?.isRepo ? '· ' : ''}Synced {formatRelativeDate(activeProject.lastAgentSyncAt)}
-                  </span>
-                )}
-              </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {isActiveRunning && (
+              <span className="hidden lg:inline-flex items-center gap-1.5 text-[11px] font-mono text-[#3FB984] ml-1 shrink-0">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#3FB984]" aria-hidden="true" />
+                running
+              </span>
             )}
           </div>
         )}
 
         {!activeProject && runningCount > 0 && (
-          <span className="inline-flex items-center gap-1.5 px-2.5 h-6 rounded-full bg-[#19191D] text-[11px] font-mono text-[#3FB984]">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#3FB984]" aria-hidden="true" />
-            {runningCount} running
-          </span>
+          <>
+            <span className="w-px h-3.5 bg-white/[0.08] mx-0.5" aria-hidden="true" />
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-mono text-[#3FB984]">
+              <span className="w-1.5 h-1.5 rounded-full bg-[#3FB984]" aria-hidden="true" />
+              {runningCount} running
+            </span>
+          </>
         )}
       </div>
 
-      {/* Right: Quota & Sessions Popover, Update Pill, Compact Ctrl+K, Rescan, Settings */}
-      <div className="flex items-center gap-1.5 shrink-0 app-no-drag">
+      {/* Right: Flat native titlebar controls */}
+      <div className="flex items-center gap-1 shrink-0 app-no-drag">
         {showQuotaPill && (
           <div className="relative" ref={usagePanelRef}>
             <button
@@ -320,20 +322,24 @@ export const TopBar: React.FC = () => {
                   ? `${lowestRemainingRounded}% remaining · Click for details & active sessions`
                   : 'Click for Antigravity quota & active sessions'
               }
-              className={`h-7 px-2.5 rounded-full bg-[#19191D] text-[10.5px] font-mono inline-flex items-center gap-1.5 hover:bg-[#25252C] transition-colors ${quotaTone}`}
+              className={`h-7 px-2 rounded-[7px] text-[11px] font-mono inline-flex items-center gap-1.5 hover:bg-white/[0.06] transition-colors ${
+                usagePanelOpen ? 'bg-white/[0.08] text-[#EAECEF]' : quotaTone
+              }`}
             >
-              <Gauge className="w-3 h-3" aria-hidden="true" />
+              <Gauge className="w-3.5 h-3.5 opacity-80" aria-hidden="true" />
               {lowestRemainingRounded !== null ? (
-                <span>{lowestRemainingRounded}% left</span>
+                <span>{lowestRemainingRounded}%</span>
               ) : agentUsage?.rawError ? (
-                <span>Quota unavailable</span>
+                <span>Quota</span>
               ) : (
                 <span>Agent</span>
               )}
-              <span className="text-[#646975]">·</span>
-              <span className={activeSessions.length > 0 ? 'text-[#C4B5FD]' : ''}>
-                {activeSessions.length} {activeSessions.length === 1 ? 'session' : 'sessions'}
-              </span>
+              {activeSessions.length > 0 && (
+                <span className="inline-flex items-center gap-1 text-[#C4B5FD] pl-0.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#A78BFA]" aria-hidden="true" />
+                  {activeSessions.length}
+                </span>
+              )}
             </button>
 
             {usagePanelOpen && (
@@ -539,7 +545,7 @@ export const TopBar: React.FC = () => {
                     type="button"
                     onClick={() => {
                       setUsagePanelOpen(false);
-                      setSettingsModalOpen(true);
+                      setSettingsModalOpen(true, 'agent');
                     }}
                     className="text-[11px] text-[#9297A3] hover:text-[#EAECEF] inline-flex items-center gap-1.5"
                   >
@@ -556,7 +562,7 @@ export const TopBar: React.FC = () => {
         {updateStatus.state === 'downloading' && (
           <span
             title="Downloading Launchdeck update in background"
-            className="h-7 px-2.5 rounded-full bg-[#19191D] text-[11px] font-mono text-[#EA8949] flex items-center"
+            className="h-7 px-2 rounded-[7px] text-[11px] font-mono text-[#EA8949] flex items-center"
           >
             Updating {updateStatus.percent}%
           </span>
@@ -567,7 +573,7 @@ export const TopBar: React.FC = () => {
             type="button"
             onClick={() => void window.launchdeck.installUpdate()}
             title={`Restart Launchdeck to silently apply v${updateStatus.version}`}
-            className="h-7 px-3 rounded-full bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 transition-colors"
+            className="h-7 px-2.5 rounded-[7px] bg-[#E07A38] hover:bg-[#EA8949] text-[#111113] font-semibold text-xs flex items-center gap-1.5 transition-colors"
           >
             <ArrowUpCircle className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Restart to Update</span>
@@ -578,14 +584,18 @@ export const TopBar: React.FC = () => {
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
           title="Quick Launcher (Ctrl+K)"
-          className="h-7 px-2.5 rounded-full bg-[#19191D] hover:bg-[#25252C] text-xs text-[#9297A3] hover:text-[#EAECEF] flex items-center gap-2 transition-colors"
+          className="h-7 w-7 sm:w-[168px] px-2 rounded-[7px] bg-[#19191D] hover:bg-[#202026] border border-white/[0.06] hover:border-white/[0.11] text-xs text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center sm:justify-between gap-2 transition-colors mx-0.5"
         >
-          <Search className="w-3.5 h-3.5 text-[#646975]" aria-hidden="true" />
-          <span className="hidden sm:inline text-[12px]">Search</span>
-          <kbd className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#25252C] text-[#9297A3]">
+          <span className="flex items-center gap-1.5 min-w-0">
+            <Search className="w-3.5 h-3.5 text-[#646975] shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline text-[11.5px] text-[#646975]">Search...</span>
+          </span>
+          <kbd className="hidden sm:inline font-mono text-[9.5px] px-1.5 py-0.5 rounded-[5px] bg-[#25252C] text-[#9297A3]">
             Ctrl+K
           </kbd>
         </button>
+
+        <span className="w-px h-3.5 bg-white/[0.08] mx-0.5" aria-hidden="true" />
 
         <button
           type="button"
@@ -593,7 +603,7 @@ export const TopBar: React.FC = () => {
           disabled={rescanning}
           aria-label="Rescan watched folders"
           title="Rescan watched folders"
-          className="h-7 w-7 rounded-full bg-[#19191D] hover:bg-[#25252C] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors disabled:opacity-40"
+          className="h-7 w-7 rounded-[7px] text-[#9297A3] hover:text-[#EAECEF] hover:bg-white/[0.06] flex items-center justify-center transition-colors disabled:opacity-40"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${rescanning ? 'animate-spin' : ''}`} aria-hidden="true" />
         </button>
@@ -602,8 +612,8 @@ export const TopBar: React.FC = () => {
           type="button"
           onClick={() => setSettingsModalOpen(true)}
           aria-label="Open Settings"
-          title="Settings"
-          className="h-7 w-7 rounded-full bg-[#19191D] hover:bg-[#25252C] text-[#9297A3] hover:text-[#EAECEF] flex items-center justify-center transition-colors"
+          title="Settings (Ctrl+,)"
+          className="h-7 w-7 rounded-[7px] text-[#9297A3] hover:text-[#EAECEF] hover:bg-white/[0.06] flex items-center justify-center transition-colors"
         >
           <Settings className="w-3.5 h-3.5" aria-hidden="true" />
         </button>

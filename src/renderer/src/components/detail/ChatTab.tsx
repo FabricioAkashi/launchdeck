@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  HelpCircle,
   Loader2,
   MessageSquarePlus,
   Pencil,
@@ -330,6 +331,7 @@ export const ChatTab: React.FC<{ project: Project }> = ({ project }) => {
     pendingPromptDraft,
     setPendingPromptDraft,
     setSettingsModalOpen,
+    openGuide,
     pushToast
   } = useLauncherStore();
 
@@ -773,16 +775,16 @@ export const ChatTab: React.FC<{ project: Project }> = ({ project }) => {
 
       {/* Right Column: Active Thread */}
       <section className="flex-1 min-w-0 flex flex-col min-h-0 bg-[#19191D]">
-        {/* Thread Header */}
-        <div className="shrink-0 min-h-11 px-4 py-2 border-b border-white/[0.055] flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+        {/* Thread Header (strictly single-row so controls never wrap) */}
+        <div className="shrink-0 h-11 px-4 border-b border-white/[0.055] flex flex-nowrap items-center justify-between gap-2 overflow-hidden">
+          <div className="flex items-center gap-2 min-w-0 flex-1">
             {activeConversation ? (
               <>
                 <button
                   type="button"
                   onClick={() => beginRename(activeConversation)}
-                  title="Click to rename conversation"
-                  className="text-sm font-semibold text-[#EAECEF] hover:text-[#EA8949] truncate max-w-[260px] text-left transition-colors"
+                  title={`Rename: ${activeConversation.title}`}
+                  className="text-sm font-semibold text-[#EAECEF] hover:text-[#EA8949] truncate min-w-0 text-left transition-colors"
                 >
                   {activeConversation.title}
                 </button>
@@ -819,18 +821,20 @@ export const ChatTab: React.FC<{ project: Project }> = ({ project }) => {
                         : 'New'}
                 </span>
 
-                <span className="hidden lg:inline text-[11px] text-[#646975] truncate max-w-[160px]">
+                <span className="hidden 2xl:inline text-[11px] text-[#646975] truncate max-w-[140px] shrink-0">
                   {activeModelLabel}
                 </span>
 
                 {isWorkerOnThisThread && liveState && (
-                  <span className="hidden xl:inline font-mono text-[10.5px] text-[#646975]">
+                  <span className="hidden 2xl:inline font-mono text-[10.5px] text-[#646975] shrink-0">
                     Turn {liveState.turnCount}/{liveState.maxTurns}
                   </span>
                 )}
               </>
             ) : (
-              <span className="text-sm font-semibold text-[#EAECEF]">New Conversation</span>
+              <span className="text-sm font-semibold text-[#EAECEF] truncate">
+                New Conversation
+              </span>
             )}
           </div>
 
@@ -906,7 +910,7 @@ export const ChatTab: React.FC<{ project: Project }> = ({ project }) => {
                     </p>
                     <button
                       type="button"
-                      onClick={() => setSettingsModalOpen(true)}
+                      onClick={() => setSettingsModalOpen(true, 'agent')}
                       className="h-7 px-2.5 rounded-[7px] bg-[#25252C] hover:bg-[#2E2E37] text-[11px] text-[#EAECEF] inline-flex items-center gap-1.5"
                     >
                       <Settings className="w-3 h-3" aria-hidden="true" />
@@ -928,6 +932,15 @@ export const ChatTab: React.FC<{ project: Project }> = ({ project }) => {
                     ))}
                   </div>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() => openGuide('chat')}
+                  className="mt-4 inline-flex items-center gap-1 text-[11px] text-[#9297A3] hover:text-[#EA8949] transition-colors"
+                >
+                  <HelpCircle className="w-3 h-3" aria-hidden="true" />
+                  How Live Chat, context resume & quota work
+                </button>
               </div>
             ) : (
               messages.map((msg) => <MessageBubble key={msg.id} message={msg} />)

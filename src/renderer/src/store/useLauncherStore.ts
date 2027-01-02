@@ -8,6 +8,7 @@ import type {
   Collection,
   ExternalToolConfig,
   GitStatusInfo,
+  GuideModuleId,
   McpServerStatus,
   LiveAgentState,
   ProcessLogEntry,
@@ -16,6 +17,7 @@ import type {
   ProjectStatus,
   ReleaseNoteItem,
   RunningProjectState,
+  SettingsSectionId,
   UpdateStatus,
   WatchedFolder
 } from '@shared/types';
@@ -78,6 +80,10 @@ interface LauncherState {
   // Modals, Context Menu, Preview Suspension & Toasts
   addModalOpen: boolean;
   settingsModalOpen: boolean;
+  settingsSection: SettingsSectionId;
+  guideModalOpen: boolean;
+  guideActiveModule: GuideModuleId;
+  hasSyncEvents: boolean;
   commandPaletteOpen: boolean;
   whatsNewOpen: boolean;
   projectContextMenu: { projectId: string; x: number; y: number } | null;
@@ -106,7 +112,12 @@ interface LauncherState {
   setSortMode: (mode: SortMode) => void;
 
   setAddModalOpen: (open: boolean) => void;
-  setSettingsModalOpen: (open: boolean) => void;
+  setSettingsModalOpen: (open: boolean, section?: SettingsSectionId) => void;
+  setSettingsSection: (section: SettingsSectionId) => void;
+  openGuide: (module?: GuideModuleId) => void;
+  closeGuide: () => void;
+  setGuideActiveModule: (module: GuideModuleId) => void;
+  refreshHasSyncEvents: () => Promise<void>;
   setCommandPaletteOpen: (open: boolean) => void;
   setWhatsNewOpen: (open: boolean) => void;
   closeWhatsNew: () => Promise<void>;
@@ -168,7 +179,10 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
     dismissedSuggestionPaths: [],
     liveAgent: { cliPath: '', defaultModel: '', defaultEffort: 'low', preferSingleAgentHint: true, approvalMode: 'accept-edits', idleMinutes: 8, maxTurns: 8, quotaWarnThreshold: 15 },
     lastSeenReleaseVersion: null,
-    cachedReleases: []
+    cachedReleases: [],
+    onboardingDismissed: false,
+    onboardingSkippedSteps: [],
+    onboardingCompletedPreview: false
   },
   mcpStatus: null,
   appVersion: '0.1.0',
@@ -199,6 +213,10 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
 
   addModalOpen: false,
   settingsModalOpen: false,
+  settingsSection: 'general',
+  guideModalOpen: false,
+  guideActiveModule: 'discovery',
+  hasSyncEvents: false,
   commandPaletteOpen: false,
   whatsNewOpen: false,
   projectContextMenu: null,
@@ -253,6 +271,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
       });
       void get().refreshAgentAvailability();
       void get().refreshLiveAgentStates();
+      void get().refreshHasSyncEvents();
       void get().refreshReleaseHistory(true);
     } catch (err) {
       set({ initialized: true, loading: false });
@@ -302,7 +321,14 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
 
   setWhatsNewOpen: (whatsNewOpen) => {
     set((s) => {
-      const previewSuspended = whatsNewOpen || s.addModalOpen || s.settingsModalOpen || s.commandPaletteOpen || Boolean(s.projectContextMenu) || s.previewOverlayCount > 0;
+      const previewSuspended =
+        whatsNewOpen ||
+        s.addModalOpen ||
+        s.settingsModalOpen ||
+        s.guideModalOpen ||
+        s.commandPaletteOpen ||
+        Boolean(s.projectContextMenu) ||
+        s.previewOverlayCount > 0;
       if (previewSuspended !== s.previewSuspended) void window.launchdeck.setPreviewSuspended(previewSuspended);
       return { whatsNewOpen, previewSuspended };
     });
@@ -525,6 +551,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
       const previewSuspended =
         addModalOpen ||
         s.settingsModalOpen ||
+        s.guideModalOpen ||
         s.commandPaletteOpen ||
         s.whatsNewOpen ||
         Boolean(s.projectContextMenu) ||
@@ -535,11 +562,12 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
       return { addModalOpen, previewSuspended };
     }),
 
-  setSettingsModalOpen: (settingsModalOpen) =>
+  setSettingsModalOpen: (settingsModalOpen, section) =>
     set((s) => {
       const previewSuspended =
         s.addModalOpen ||
         settingsModalOpen ||
+        s.guideModalOpen ||
         s.commandPaletteOpen ||
         s.whatsNewOpen ||
         Boolean(s.projectContextMenu) ||
@@ -547,14 +575,60 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
       if (previewSuspended !== s.previewSuspended) {
         void window.launchdeck.setPreviewSuspended(previewSuspended);
       }
-      return { settingsModalOpen, previewSuspended };
+      return {
+        settingsModalOpen,
+        settingsSection: section ?? s.settingsSection,
+        previewSuspended
+      };
     }),
+
+  setSettingsSection: (settingsSection) => set({ settingsSection }),
+
+  openGuide: (module) =>
+    set((s) => {
+      const previewSuspended = true;
+      if (!s.previewSuspended) {
+        void window.launchdeck.setPreviewSuspended(true);
+      }
+      return {
+        guideModalOpen: true,
+        guideActiveModule: module ?? s.guideActiveModule,
+        previewSuspended
+      };
+    }),
+
+  closeGuide: () =>
+    set((s) => {
+      const previewSuspended =
+        s.addModalOpen ||
+        s.settingsModalOpen ||
+        s.commandPaletteOpen ||
+        s.whatsNewOpen ||
+        Boolean(s.projectContextMenu) ||
+        s.previewOverlayCount > 0;
+      if (previewSuspended !== s.previewSuspended) {
+        void window.launchdeck.setPreviewSuspended(previewSuspended);
+      }
+      return { guideModalOpen: false, previewSuspended };
+    }),
+
+  setGuideActiveModule: (guideActiveModule) => set({ guideActiveModule }),
+
+  refreshHasSyncEvents: async () => {
+    try {
+      const events = await window.launchdeck.listAgentSyncEvents(1);
+      set({ hasSyncEvents: events.length > 0 });
+    } catch {
+      // Ignore transient lookup failures
+    }
+  },
 
   setCommandPaletteOpen: (commandPaletteOpen) =>
     set((s) => {
       const previewSuspended =
         s.addModalOpen ||
         s.settingsModalOpen ||
+        s.guideModalOpen ||
         commandPaletteOpen ||
         s.whatsNewOpen ||
         Boolean(s.projectContextMenu) ||
@@ -577,7 +651,12 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
   closeProjectContextMenu: () =>
     set((s) => {
       const previewSuspended =
-        s.addModalOpen || s.settingsModalOpen || s.commandPaletteOpen || s.whatsNewOpen || s.previewOverlayCount > 0;
+        s.addModalOpen ||
+        s.settingsModalOpen ||
+        s.guideModalOpen ||
+        s.commandPaletteOpen ||
+        s.whatsNewOpen ||
+        s.previewOverlayCount > 0;
       if (previewSuspended !== s.previewSuspended) {
         void window.launchdeck.setPreviewSuspended(previewSuspended);
       }
@@ -600,6 +679,7 @@ export const useLauncherStore = create<LauncherState>((set, get) => ({
       const previewSuspended =
         s.addModalOpen ||
         s.settingsModalOpen ||
+        s.guideModalOpen ||
         s.commandPaletteOpen ||
         s.whatsNewOpen ||
         Boolean(s.projectContextMenu) ||
